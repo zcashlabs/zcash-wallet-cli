@@ -1,0 +1,122 @@
+name: Test and package CLI
+on:
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  cli:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+          - runner: macos-15
+            target: aarch64-apple-darwin
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+          components: rustfmt, clippy
+      - name: Install static Linux linker
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - run: cargo doc --workspace --no-deps --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
+      - run: cargo test --workspace --locked
+      - run: cargo build --locked
+      - run: python3 tests/test_cli_installer.py -v
+      - name: Build standalone binary
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
+          RELEASE_TAG: ${{ inputs.version }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          if [[ -n "$RELEASE_TAG" ]]; then export ZCASH_WALLET_RELEASE_VERSION="${RELEASE_TAG#v}"; fi
+          cargo build --release --locked --target "$TARGET"
+          binary="target/$TARGET/release/zcash-wallet-cli"
+          "$binary" --help > /dev/null
+          if [[ -n "$RELEASE_TAG" ]]; then
+            test "$("$binary" --version)" = "zcash-wallet-cli ${RELEASE_TAG#v}"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zcash-wallet-cli-${{ matrix.target }}
+          path: target/${{ matrix.target }}/release/zcash-wallet-cli
+  wallet:
+    name: Package and reopen encrypted wallet (${{ matrix.platform }})
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux-amd64
+          - runner: ubuntu-24.04-arm
+            platform: linux-arm64
+          - runner: macos-15
+            platform: darwin-arm64
+          - runner: macos-15-intel
+            platform: darwin-amd64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.23.4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --locked --bin zcash-wallet-cli
+      - name: Build and exercise the exact optional bundle
+        env:
+          VERSION: ${{ inputs.version || 'dev' }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          sh scripts/build-wallet-helper.sh "$PLATFORM" "$VERSION" "$RUNNER_TEMP/assets"
+          mkdir "$RUNNER_TEMP/wallet"
+          tar -xzf "$RUNNER_TEMP/assets/zcash-wallet-helper-$VERSION-$PLATFORM.tar.gz" -C "$RUNNER_TEMP/wallet"
+          export ZCASH_WALLET_TEST_BUNDLE="$RUNNER_TEMP/wallet"
+          python3 tests/wallet_helper_linux.py -v
+          # Exercise the source CLI against these same bytes under its explicit development version.
+          cp -a "$RUNNER_TEMP/wallet" "$RUNNER_TEMP/dev-wallet"
+          printf 'dev\n' > "$RUNNER_TEMP/dev-wallet/VERSION"
+          ZCASH_WALLET_DEV_BUNDLE="$RUNNER_TEMP/dev-wallet" python3 tests/wallet_cli_linux.py -v
+      - uses: actions/setup-go@v5
+        if: runner.os == 'macOS'
+        with:
+          go-version: '1.27.3'
+          cache: false
+      - name: Exercise funded payments and interrupted submissions on Regtest
+        env:
+          ZCASH_WALLET_TEST_BUNDLE: ${{ runner.temp }}/wallet
+        run: sh scripts/test-wallet-payments.sh
+      - name: Check wallet upgrade and failed reopen
+        run: |
+          for version in 0.0.1 0.0.2; do
+            ZCASH_WALLET_RELEASE_VERSION="$version" cargo build --locked --bin zcash-wallet-cli
+            cp target/debug/zcash-wallet-cli "$RUNNER_TEMP/wallet-cli-$version"
+          done
+          ZCASH_WALLET_TEST_BUNDLE="$RUNNER_TEMP/wallet" \
+          ZCASH_WALLET_TEST_PREVIOUS="$RUNNER_TEMP/wallet-cli-0.0.1" \
+          ZCASH_WALLET_TEST_NEXT="$RUNNER_TEMP/wallet-cli-0.0.2" \
+            python3 tests/wallet_cli_linux.py WalletCLI.test_upgrade_reopens_private_copy -v
+      - uses: actions/upload-artifact@v4
+        if: inputs.version != ''
+        with:
+          name: zcash-wallet-helper-${{ matrix.platform }}
+          path: ${{ runner.temp }}/assets/*.tar.gz
