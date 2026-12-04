@@ -1,19 +1,21 @@
 # Test the wallet on macOS and Linux
 
-Use this six-step walkthrough on the computer that runs the wallet, either macOS or Linux. Steps 2 and 3 verify the wallet against your own healthy mainnet node. Steps 5 and 6 use disposable Regtest coins. Only the node host needs space for the full mainnet chain. To verify both wallet platforms against one node, run the sequence once on each wallet computer. Each run creates its own wallet and compares its address before and after recovery.
+Run these steps from the **standalone wallet checkout on the computer you want to test**. For a Mac wallet, use a native Mac terminal. For a Linux wallet on a server, SSH into the server. If the checkout is already there, use it. Only the node host needs the mainnet chain.
+
+Steps 1–3 prove the native wallet can sync and recover through your live node. Step 4 checks local storage and installation. Steps 5–6 use disposable coins to test payments automatically or by hand.
 
 ## 1. Build the native CLI and wallet helper
 
-Start in the repository root in **Terminal 1** and keep this terminal for all six steps. Use Git, a C compiler, stable Rust/Cargo, Node.js 22 with npm, Python 3, curl, shasum and tar. See the [wallet helper guide](../wallet.md#install-the-wallet-helper) for installation prerequisites.
+Open your `zcash-wallet-cli` checkout (for example, `cd ~/zcash-wallet-cli`) in the **wallet terminal** and keep it open. Use Git, a C compiler, stable Rust 1.89+, Node.js 22 with npm, Python 3, curl, shasum and tar. Check `node --version` and `npm --version` before building. If either is missing or Node is a different major, follow the [build prerequisites](../wallet.md#install-from-source).
 
-| Wallet host | Native helper and database lock | Needed for the Regtest steps |
+| Wallet host | Native wallet | Extra tool for funded tests |
 | --- | --- | --- |
-| macOS | Apple Silicon or Intel with the system `/usr/bin/perl`. On Apple Silicon, `uname -m` should print `arm64`. | Go (CI uses 1.27.3). The test chain runs natively. If another THS instance is using the default ports, export `ZCASH_WALLET_TEST_PORT_OFFSET=1000` before starting the suite. |
-| Linux | AMD64 or ARM64 with glibc and `/usr/bin/flock` from util-linux. | A local Docker engine accessible to the user running the tests. |
+| macOS | Apple Silicon or Intel, with the system `/usr/bin/perl`. On Apple Silicon, `uname -m` should print `arm64`. | Go. The test chain runs directly on the Mac. |
+| Linux | AMD64 or ARM64 with glibc and `/usr/bin/flock`. | A local Docker engine accessible to this user. Check `docker info`. |
 
 ```sh
 export ZCASH_WALLET_TEST_BINARY="$PWD/target/debug/zcash-wallet-cli"
-WALLET_QA=$(mktemp -d "${TMPDIR:-/tmp}/zovereign-wallet.XXXXXXXX")
+WALLET_QA=$(mktemp -d "${TMPDIR:-/tmp}/zcash-wallet-qa.XXXXXXXX")
 export ZCASH_WALLET_DEV_BUNDLE="$WALLET_QA/bundle"
 export ZCASH_WALLET_TEST_BUNDLE="$ZCASH_WALLET_DEV_BUNDLE"
 
@@ -39,45 +41,47 @@ export ZCASH_WALLET_TEST_BUNDLE="$ZCASH_WALLET_DEV_BUNDLE"
 
 ## 2. Reach your own mainnet node
 
-If you run Zovereign, confirm `zovereign health` reports `ready: true` on the node host. Choose the route for your setup. The default lightwalletd port on the node host is `9067`. Substitute your published wallet port if it differs.
-
-**On the node host**, set the endpoint in Terminal 1.
+On a CLI-managed node, run `zovereign health` on the node host and wait for `ready: true`. To verify a Ztreamer deployment, query the running container (replace `zovereign` if you gave it a different name):
 
 ```sh
-export WALLET_ENDPOINT=http://127.0.0.1:9067
+docker exec zovereign grpcurl -plaintext 127.0.0.1:9067 \
+  cash.z.wallet.sdk.rpc.CompactTxStreamer/GetLightdInfo
 ```
 
-**On a separate wallet computer** (macOS or Linux), open **Terminal 2** on the wallet computer. Replace `user@your-node` with your SSH login.
+Look for `"vendor": "Ztreamer"` and `"chainName": "main"`. This command uses the **container's** port. For a second test instance, use that container and its internal port. For the wallet itself, use the port reachable **from the wallet computer**:
+
+- **Wallet on the node host:** In the wallet terminal, run `export WALLET_ENDPOINT=http://127.0.0.1:9067`, substituting the published host port if different.
+- **Node on another computer:** Open a second terminal on the wallet computer for the [SSH tunnel](../wallet.md#connect-to-a-node-on-another-computer). Back in the original wallet terminal, run `export WALLET_ENDPOINT=http://127.0.0.1:29069`, using the tunnel's local port. Keep the tunnel open through step 3.
 
 ```sh
-ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:19068:127.0.0.1:9067 user@your-node
+"$ZCASH_WALLET_TEST_BINARY" --json --wallet-dir "$WALLET_QA/probe" probe "$WALLET_ENDPOINT"
 ```
 
-Leave Terminal 2 open through step 3. A quiet terminal after login is normal. In **Terminal 1**, set the endpoint to the local end of the tunnel.
-
-```sh
-export WALLET_ENDPOINT=http://127.0.0.1:19068
-```
-
-**For either route**, test that exact address from Terminal 1.
-
-```sh
-echo "$WALLET_ENDPOINT"
-"$ZCASH_WALLET_TEST_BINARY" --json probe "$WALLET_ENDPOINT"
-```
-
-**Pass when** the result shows `"chain":"main"` and a recent `height`. If SSH reports `Address already in use`, choose a free local port and replace `19068` in **both** the tunnel and the export. Repeat the probe. Use the same endpoint in step 3.
+**Pass when** the wallet reports `"chain":"main"` and a recent `height`. If a second Ztreamer listens only inside a shared Linux container network, start its host loopback relay and use the relay port as the SSH destination. For a connection error, check the published host port and tunnel as described in the [connection guide](../wallet.md#first-use). If the shell says `Command '' not found`, return to the wallet terminal from step 1; a new shell needs the binary and bundle exports again.
 
 ## 3. Sync and restore a Mac or Linux wallet on mainnet
 
-In Terminal 1, run the wallet test against the address that passed step 2.
+In the wallet terminal, use the endpoint that passed step 2.
 
 ```sh
 ZCASH_WALLET_TEST_ENDPOINT="${WALLET_ENDPOINT:?Set and verify the endpoint in step 2}" \
   python3 tests/wallet_cli_linux.py WalletCLI.test_new_account_and_recovery -v
 ```
 
-**Pass when** the named test shows `ok`, followed by `Ran 1 test` and `OK`. It creates a temporary unfunded wallet, syncs through your node, restores its encrypted backup, syncs again and compares the receiving addresses. The historical `_linux.py` filename also runs the native Mac CLI. If `init` reports `TRANSPORT_ERROR`, check that the tunnel is still open and repeat the step 2 probe in the same terminal. Once this passes, you can close the tunnel with Ctrl+C in Terminal 2.
+**Pass when** the named test shows `ok`, followed by `Ran 1 test` and `OK`. It creates a temporary unfunded wallet, syncs through your node, restores its encrypted backup, syncs again and compares the receiving addresses. The historical `_linux.py` filename also runs the native Mac CLI. If `init` reports `TRANSPORT_ERROR`, check that the tunnel is still open and repeat the step 2 probe in the same terminal. Keep the tunnel open if you also run the manual check below.
+
+**Try the commands yourself.** While the connection is open, use a separate disposable profile for a manual run:
+
+```sh
+wallet() { "$ZCASH_WALLET_TEST_BINARY" --wallet-dir "$WALLET_QA/manual-wallet" "$@"; }
+wallet init --endpoint "$WALLET_ENDPOINT"
+wallet sync
+wallet address
+wallet balance
+wallet history
+```
+
+Back up the phrase privately when prompted. Expect a receiving address, a zero balance after sync, and empty history for this fresh wallet.
 
 ## 4. Check encrypted storage and installation
 
@@ -85,17 +89,20 @@ ZCASH_WALLET_TEST_ENDPOINT="${WALLET_ENDPOINT:?Set and verify the endpoint in st
 python3 tests/wallet_helper_linux.py -v
 python3 tests/wallet_cli_linux.py \
   WalletCLI.test_encrypted_backup_restore_and_reopen \
-  WalletCLI.test_viewing_key_cannot_sign -v
+  WalletCLI.test_viewing_key_cannot_sign \
+  WalletCLI.test_switch_saved_endpoint_preserves_existing_profile -v
 python3 tests/test_cli_installer.py -v
 ```
 
-**Pass when** each suite ends in `OK`. The tests reject a second database writer, reopen after a forced exit, reject a wrong key, restore an encrypted backup and refuse a watch-only payment. Installer fixtures check platform selection and release asset verification. The production signed-release test normally skips in a local checkout.
+**Pass when** each suite ends in `OK`. The tests reject a second database writer, reopen after a forced exit, reject a wrong key, restore an encrypted backup, refuse a watch-only payment, and switch a saved endpoint while preserving the profile. Installer fixtures check platform selection and release asset verification. The production signed-release test normally skips in a local checkout.
 
 <a id="send-and-receive-between-two-local-wallets"></a>
 
 ## 5. Test funded payments and recovery on Regtest
 
-Run the automated suite to start a private test chain and fund a disposable wallet. Both platforms exercise the same wallet commands and Zovereign’s patched lightwalletd.
+Run the automated suite in the wallet terminal. On Linux, Docker runs the test chain. On macOS, Go builds the fixture and the chain runs locally. To match CI on a Mac with Go installed, run `export GOTOOLCHAIN=go1.27.3` in this terminal before starting. If an existing test chain occupies the default ports on your Mac, set `export ZCASH_WALLET_TEST_PORT_OFFSET=1000`.
+
+The suite exercises the real wallet CLI against a pinned lightwalletd Regtest fixture. A pass here verifies payments with test coins. Steps 2–3 verify the connection to your live Ztreamer node and do not spend mainnet funds.
 
 ```sh
 sh scripts/test-wallet-payments.sh
@@ -115,7 +122,7 @@ sh scripts/test-wallet-payments.sh
 
 ## 6. Use two wallets by hand on Regtest
 
-From Terminal 1, start a fresh interactive chain.
+To repeat the payment flow yourself, start a fresh interactive chain in the wallet terminal.
 
 ```sh
 sh scripts/test-wallet-payments.sh --interactive
@@ -234,7 +241,7 @@ python3 tests/wallet_sync_acceptance.py --bundle "$ZCASH_WALLET_TEST_BUNDLE" \
 
 On 2026-11-27 a Linux ARM64 run scanned the public ZIP 316 test account from block 3,617,351 through 3,617,366, reopened it in a fresh helper process, and matched the independent wallet at block hash `0000000000f4bfa8712da9fcf53b6165ad081c091c5a132f1892e21ec3e16990`. Both reported zero zatoshis. This fixture exercises scan and reopen. An independent mainnet comparison of nonzero amounts requires a funded account. [Independent reference wallet revision](https://github.com/zcash/zcash-devtool/tree/9311181c2f5f1822775872f483e40bb0161e56bb)
 
-To exercise a wallet database upgrade, build two test versions in a separate Cargo target directory. The test verifies that a failed unlock preserves the working database and that a successful upgrade reopens a private copy with the same balance.
+To exercise a wallet database upgrade on either platform, build two test versions in a separate Cargo target directory. The test verifies that a failed unlock preserves the working database and that a successful upgrade reopens a private copy with the same balance.
 
 ```bash
 (

@@ -3,38 +3,28 @@
 > [!WARNING]
 > This wallet is currently for testing only. Use disposable wallets and test funds until a production-ready release is available.
 
-Create, restore and use a shielded Zcash wallet on macOS or Linux. The wallet keeps its keys and encrypted database on your computer. To sync and send, it connects to a server that speaks the Zcash lightwallet gRPC protocol. You can use your own Zovereign endpoint or supply a compatible server URL.
+Run a shielded Zcash wallet on macOS or Linux. Your keys and encrypted wallet database stay on the computer running the wallet. You can use Zovereign on that computer, connect to your own node on another machine, or use a compatible mainnet wallet server. Only a machine hosting a full node needs the full chain storage.
 
 ## Install from source
 
-Use stable Rust (1.89 or later), a C compiler and Node.js 22 with npm. The helper supports Apple Silicon and Intel Macs, and glibc Linux on AMD64 or ARM64.
-
-```sh
-git clone https://github.com/zcashlabs/zcash-wallet-cli.git
-cd zcash-wallet-cli
-cargo install --locked --path crates/zcash-wallet-cli --root "$HOME/.local"
-export PATH="$HOME/.local/bin:$PATH"
-zcash-wallet-cli --version
-```
-
-Build the SDK helper once using the [helper setup instructions](docs/wallet.md#install-the-wallet-helper). Keep the PATH and helper exports in your shell login file for future sessions.
+Start on the computer where you want to keep the wallet. The [wallet setup guide](docs/wallet.md#install-from-source) walks you through installing the standalone CLI and its helper on Apple Silicon, Intel Macs, and glibc Linux AMD64 or ARM64.
 
 ## Use the wallet
 
-On a computer running a Zovereign node, the default endpoint is `http://127.0.0.1:9067`. For a remote server, use its HTTPS endpoint or an [SSH tunnel](docs/wallet.md#connect-to-a-node-on-another-computer).
+1. Choose the address for [a node on this computer](docs/wallet.md#choose-your-endpoint) or [a node on another computer](docs/wallet.md#connect-to-a-node-on-another-computer). The guide sets `WALLET_ENDPOINT` for your terminal.
+2. Verify that address, then create a disposable wallet in a private terminal. Save its recovery words and birthday height. If you already have a wallet, go straight to sync.
 
-```sh
-zcash-wallet-cli probe http://127.0.0.1:9067
-zcash-wallet-cli init --endpoint http://127.0.0.1:9067
-zcash-wallet-cli sync
-zcash-wallet-cli address
-zcash-wallet-cli balance
-```
+   ```sh
+   zcash-wallet-cli --json probe "$WALLET_ENDPOINT"
+   zcash-wallet-cli init --endpoint "$WALLET_ENDPOINT"
+   ```
 
-Run `init` only for a new wallet, in a private terminal. Write down the recovery words and birthday height when prompted. If you used `zovereign wallet`, use the same login and `--wallet-dir` as before, then run `zcash-wallet-cli balance` to reopen your existing profile. The default remains `~/.local/share/zovereign/wallet` or `$XDG_DATA_HOME/zovereign/wallet`.
+3. Sync, display your receiving address and check your balance.
 
-[Payments, recovery and watch-only accounts](docs/wallet.md#send-and-shield) · [Test on macOS and Linux](docs/testing/test-wallet.md)
+   ```sh
+   zcash-wallet-cli sync
+   zcash-wallet-cli address
+   zcash-wallet-cli balance
+   ```
 
-## How the connection works
-
-The bundled SDK reads compact blocks from the server, scans them locally and submits signed transactions. The wallet installation contains the CLI, Node.js and the SDK helper. Only the optional funded Regtest suite starts a disposable node and lightwalletd. To operate your own mainnet endpoint, follow the [Zovereign node guide](https://github.com/zcashlabs/zovereign).
+[Payments and recovery](docs/wallet.md#send-and-shield) · [Test the wallet on macOS or Linux](docs/testing/test-wallet.md) · [Set up a Zovereign node](https://github.com/zcashlabs/zovereign#run-a-node-and-local-wallet)
