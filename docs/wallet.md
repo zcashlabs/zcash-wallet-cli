@@ -117,6 +117,10 @@ zcash-wallet-cli history
 
 A new, unfunded wallet should show zero after sync. Balances are in zatoshis (100,000,000 per ZEC). To exercise payments with test coins, follow the [wallet test guide](testing/test-wallet.md).
 
+When you run `zcash-wallet-cli sync`, the wallet shows its saved block and `Checking chain tip…` while it asks your node how far to scan. Once it knows the target, it shows the fully scanned block, target block, and percentage. The time estimate appears after the scan advances steadily and returns to `ETA unknown` if it stalls. A short sync can finish before there is enough data for an estimate.
+
+You can press **Ctrl+C** and run `zcash-wallet-cli sync` again. The wallet continues from its last saved block. If it is already caught up, a tip check can go straight to the completion message. The percentage starts over for the remaining range. Once the wallet verifies the target, it prints `Sync complete at block … (100%).` Use `zcash-wallet-cli --json sync` for the structured result in scripts.
+
 ## After a new SSH login
 
 Log in as the same user. For a remote node, reopen the SSH tunnel on the same local port. Run `zcash-wallet-cli sync` and `zcash-wallet-cli balance` from any directory. Your default profile is `~/.local/share/zovereign/wallet/profile/profile.json`.

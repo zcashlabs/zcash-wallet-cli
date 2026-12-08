@@ -1,3 +1,5 @@
+mod sync_progress;
+
 use anyhow::{ensure, Context, Result};
 use clap::{Args, Subcommand};
 use serde_json::Value;
@@ -273,11 +275,29 @@ pub(super) fn run(cli: &super::Cli) -> Result<Value> {
                 &mut progress,
             )
         }
-        Action::Sync { height, hash } => wallet.read(
-            Read::Sync(height.zip(hash.as_deref())),
-            &password,
-            &mut progress,
-        ),
+        Action::Sync { height, hash } => {
+            let mut display = sync_progress::Display::new();
+            let result = wallet.read_with_progress(
+                Read::Sync(height.zip(hash.as_deref())),
+                &password,
+                &mut |sample| {
+                    if !cli.json {
+                        display.update(sample);
+                    }
+                },
+            );
+            display.finish();
+            let value = result?;
+            if cli.json {
+                return Ok(value);
+            }
+            let height = value["target"]["height"]
+                .as_u64()
+                .context("Missing sync target height")?;
+            Ok(Value::String(format!(
+                "Sync complete at block {height} (100%)."
+            )))
+        }
         Action::Address { transparent } => wallet.read(
             if *transparent {
                 Read::TransparentAddress

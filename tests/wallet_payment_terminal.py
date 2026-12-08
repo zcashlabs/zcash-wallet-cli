@@ -8,6 +8,7 @@ from wallet_cli_linux import WalletCLI, confirm_disposable_backup
 
 request = json.load(sys.stdin)
 case = WalletCLI()
+case.presentation = request.get("presentation", "json")
 case.root = Path(os.environ["ZCASH_WALLET_TEST_PROFILES"])
 case.binary = Path(os.environ["ZCASH_WALLET_TEST_BINARY"]).resolve()
 password = request.get("password", "disposable regtest password")
@@ -32,5 +33,5 @@ if "decision" in request:
         return request["decision"]
     answers.append(("press Enter to cancel: ", review))
 value = case.run_wallet(request.get("profile", "payer"), args, answers, success=request.get("success", True),
-                        interrupt_review=request.get("crash", False))
+                        interrupt_review=request.get("crash", False), interrupt_above=request.get("interruptAbove"))
 print(json.dumps({"value": value, "reviews": reviews}))

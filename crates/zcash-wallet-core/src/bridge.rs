@@ -1,3 +1,4 @@
+use crate::SyncProgress;
 use anyhow::{bail, ensure, Context, Result};
 use serde::Serialize;
 use serde_json::Value;
@@ -99,7 +100,19 @@ pub(super) fn call(
     request: &impl Serialize,
     progress: &mut dyn FnMut(u64),
 ) -> Result<Value> {
-    exchange(bundle, request, progress, None)
+    exchange(bundle, request, &mut height_updates(progress), None)
+}
+
+pub(super) fn height_updates(callback: &mut dyn FnMut(u64)) -> impl FnMut(SyncProgress) + '_ {
+    let mut previous = None;
+    move |sample| {
+        if previous != sample.height {
+            previous = sample.height;
+            if let Some(height) = sample.height {
+                callback(u64::from(height));
+            }
+        }
+    }
 }
 
 pub(super) struct Answer {
@@ -111,7 +124,7 @@ type Reviewer<'a> = &'a mut dyn FnMut(&Value) -> Result<Answer>;
 pub(super) fn exchange(
     bundle: &Path,
     request: &impl Serialize,
-    progress: &mut dyn FnMut(u64),
+    progress: &mut dyn FnMut(SyncProgress),
     mut reviewer: Option<Reviewer<'_>>,
 ) -> Result<Value> {
     let mut command = Command::new(bundle.join("bin/node"));
@@ -148,9 +161,9 @@ pub(super) fn exchange(
             );
             match event["type"].as_str() {
                 Some("progress") => {
-                    if let Some(height) = event["data"]["height"].as_u64() {
-                        progress(height);
-                    }
+                    let sample = serde_json::from_value(event["data"].clone())
+                        .context("Invalid wallet sync progress")?;
+                    progress(sample);
                 }
                 Some("review") => {
                     let review = &event["data"];
