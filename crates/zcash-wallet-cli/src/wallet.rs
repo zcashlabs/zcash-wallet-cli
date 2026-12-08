@@ -75,6 +75,12 @@ enum Action {
         #[arg(long)]
         transparent: bool,
     },
+    /// Show a shielded receiving address, or request an exact amount with a link and a QR code.
+    Receive {
+        /// Requested amount in ZEC, with up to eight decimal places.
+        #[arg(long)]
+        amount: Option<String>,
+    },
     /// Review and sign one payment. Accepts an address or a single-recipient ZIP 321 URI.
     Send {
         recipient: String,
@@ -108,6 +114,30 @@ enum Action {
     Balance,
     /// Show locally recorded wallet transactions.
     History,
+}
+
+impl Wallet {
+    pub(super) fn print_receive(
+        &self,
+        value: &Value,
+        output: &mut std::io::StdoutLock<'_>,
+    ) -> Result<bool> {
+        match &self.command {
+            Action::Receive { amount: Some(_) } => super::receive::print_request(
+                output,
+                value["uri"].as_str().context("Missing payment link")?,
+            )?,
+            Action::Receive { amount: None } => writeln!(
+                output,
+                "{}",
+                value["address"]
+                    .as_str()
+                    .context("Missing receiving address")?
+            )?,
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
 }
 
 fn hidden(prompt: &str) -> Result<Zeroizing<String>> {
@@ -284,6 +314,11 @@ pub(super) fn run(cli: &super::Cli) -> Result<Value> {
             } else {
                 Read::Address
             },
+            &password,
+            &mut progress,
+        ),
+        Action::Receive { amount } => wallet.read(
+            amount.as_deref().map_or(Read::Address, Read::Receive),
             &password,
             &mut progress,
         ),

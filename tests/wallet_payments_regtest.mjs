@@ -1,6 +1,6 @@
 /** Run with the bundled Node.js runtime. Starts a disposable native THS Regtest with manual mining. */
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdtemp, mkdir, symlink, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join, dirname, delimiter } from 'node:path';
@@ -40,7 +40,14 @@ async function transfer(ths, sender, receiver, amount, memo) {
   const balance = async profile => BigInt((await call(profile, ['balance'])).value.amounts.total);
   const senderBefore = await balance(sender);
   const receiverBefore = await balance(receiver);
-  const sent = await call(sender, ['send', destination, amount, '--memo'], { decision: 'approve', memo });
+  const request = (await call(receiver, ['receive', '--amount', amount], {presentation: 'text'})).value.trim();
+  assert.equal(request, 'zcash:' + destination + '?amount=' + amount);
+  const screen = (await call(receiver, ['receive', '--amount', amount], {presentation: 'terminal'})).value;
+  assert.equal(screen.trimEnd().split('\n').at(-1), request);
+  const decoded = execFileSync(process.env.ZCASH_WALLET_TEST_QR_DECODER, {input: screen, encoding: 'utf8'}).trimEnd();
+  assert.equal(decoded, request);
+  const args = memo ? ['send', destination, amount, '--memo'] : ['send', decoded];
+  const sent = await call(sender, args, { decision: 'approve', memo });
   const [review] = sent.reviews;
   const outputs = review.steps.flatMap(step => step.outputs).filter(out => out.kind === 'payment');
   assert.equal(outputs.length, 1);
@@ -74,6 +81,11 @@ async function verifyReceivingWallet(ths, endpoint, payerAddress, hooks) {
   const opened = (await receiver(['init', '--endpoint', endpoint])).value;
   const address = (await receiver(['address'])).value.address;
   assert.notEqual(address, payerAddress);
+  assert.equal((await cli(['receive'], {profile: 'receiver', presentation: 'text'})).value.trim(), address);
+  for (const invalid of ['0', '0.000000001', '1e-4', '21000000.00000001']) {
+    assert.match((await cli(['receive', '--amount', invalid], {profile: 'receiver', success: false})).value.error,
+      /INVALID_PAYMENT_REQUEST/);
+  }
   // Give the new account blocks to scan after its birthday before expecting amounts.
   await ths.produceBlock(3);
   await receiver(['sync']);
@@ -83,7 +95,7 @@ async function verifyReceivingWallet(ths, endpoint, payerAddress, hooks) {
   const unfunded = await cli(['send', payerAddress, '1'], { profile: 'receiver', success: false });
   assert.match(unfunded.value.error, /INSUFFICIENT_FUNDS/);
   assert.equal(hooks.attempts.length, before, 'an unfunded wallet must not broadcast');
-  const incoming = await transfer(ths, 'payer', 'receiver', '0.00345678', 'first receipt');
+  const incoming = await transfer(ths, 'payer', 'receiver', '0.002');
   const outgoing = await transfer(ths, 'receiver', 'payer', '0.001', 'return payment');
   assert.notEqual(incoming, outgoing);
   assert.equal(hooks.attempts.length, before + 2, 'one broadcast per approved transfer');

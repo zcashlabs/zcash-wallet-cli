@@ -3,6 +3,7 @@ use anyhow::Result;
 use clap::Parser;
 use serde_json::{json, Value};
 use std::io::{self, Write};
+mod receive;
 mod wallet;
 
 #[derive(Parser)]
@@ -22,6 +23,9 @@ fn print_value(v: &Value, cli: &Cli) -> Result<()> {
     let mut output = io::stdout().lock();
     if cli.json {
         writeln!(output, "{v}")?;
+        return Ok(());
+    }
+    if cli.wallet.print_receive(v, &mut output)? {
         return Ok(());
     }
     if let Some(object) = v.as_object() {

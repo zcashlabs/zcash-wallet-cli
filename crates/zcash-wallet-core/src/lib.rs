@@ -103,6 +103,8 @@ pub enum Read<'a> {
     Sync(Option<(u32, &'a str)>),
     /// Return a shielded receiving address.
     Address,
+    /// Request an exact decimal amount at the normal shielded address.
+    Receive(&'a str),
     /// Return a public address for depositing transparent funds.
     TransparentAddress,
     /// Read amounts and the local scan height.
@@ -183,6 +185,7 @@ impl Unlocked {
             secret: None,
             birthday: None,
             height: None,
+            amount: None,
             hash: None,
         }
     }
@@ -335,6 +338,7 @@ impl Wallet {
             key: &derived,
             birthday,
             height: None,
+            amount: None,
             hash: None,
         };
         let value = call(&bundle, &req, progress)?;
@@ -416,6 +420,7 @@ impl Wallet {
                 birthday: None,
                 secret: None,
                 height: None,
+                amount: None,
                 hash: None,
             };
             let baseline = call(&old, &probe, progress)?;
@@ -454,6 +459,10 @@ impl Wallet {
         let mut req = unlocked.request("");
         req.action = match op {
             Read::Address => "address",
+            Read::Receive(amount) => {
+                req.amount = Some(amount);
+                "address"
+            }
             Read::TransparentAddress => "transparentAddress",
             Read::Balance => "balance",
             Read::History => "history",

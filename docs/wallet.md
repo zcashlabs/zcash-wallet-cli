@@ -110,7 +110,7 @@ If you already have a wallet, use the same login and wallet directory. To move i
 
 ```sh
 zcash-wallet-cli sync
-zcash-wallet-cli address
+zcash-wallet-cli receive
 zcash-wallet-cli balance
 zcash-wallet-cli history
 ```
@@ -128,6 +128,19 @@ path with `zcash-wallet-cli --wallet-dir "$HOME/restored-wallet" endpoint "$WALL
 If the shell can’t find `zcash-wallet-cli`, try `"$HOME/.local/bin/zcash-wallet-cli" --version`.
 If the helper can’t be found, try `"$ZCASH_WALLET_DEV_BUNDLE/bin/node" --version`.
 Check that your login file contains the exports from the CLI and helper install steps.
+
+## Request a payment
+
+To receive any amount, share the shielded address printed by the first command. To request exactly 0.002 ZEC, use the second.
+
+```sh
+zcash-wallet-cli receive
+zcash-wallet-cli receive --amount 0.002
+```
+
+The second command prints a ZIP 321 payment link and a QR code generated on your computer. The sender can scan it with a compatible wallet or copy the link into `zcash-wallet-cli send "$PAYMENT_URI"`. The sender reviews the address, amount and fee before approving. Creating the request moves no funds.
+
+To capture just the link, run `PAYMENT_URI=$(zcash-wallet-cli receive --amount 0.002)`. Use a positive decimal amount with up to eight decimal places. To try a transfer with disposable coins, follow the [wallet test guide](testing/test-wallet.md).
 
 ## Send and shield
 
