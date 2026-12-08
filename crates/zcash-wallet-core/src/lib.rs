@@ -109,6 +109,10 @@ pub enum Read<'a> {
     Balance,
     /// Read transaction history at the local scan height.
     History,
+    /// Format the SDK balance using the wallet’s spend policy.
+    BalanceReport,
+    /// Join local history and submission receipts for display.
+    HistoryReport,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -457,6 +461,8 @@ impl Wallet {
             Read::TransparentAddress => "transparentAddress",
             Read::Balance => "balance",
             Read::History => "history",
+            Read::BalanceReport => "balanceReport",
+            Read::HistoryReport => "historyReport",
             Read::Sync(target) => {
                 if let Some((height, hash)) = target {
                     ensure!(

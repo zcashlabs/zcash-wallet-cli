@@ -104,7 +104,7 @@ enum Action {
         #[arg(long, requires = "operation_id")]
         abandon: bool,
     },
-    /// Show local balances in zatoshis and their scan height.
+    /// Show spendable ZEC and how far the wallet has scanned.
     Balance,
     /// Show locally recorded wallet transactions.
     History,
@@ -337,7 +337,23 @@ pub(super) fn run(cli: &super::Cli) -> Result<Value> {
                 &mut approve,
             )
         }
-        Action::Balance => wallet.read(Read::Balance, &password, &mut progress),
-        Action::History => wallet.read(Read::History, &password, &mut progress),
+        Action::Balance => wallet.read(
+            if cli.json {
+                Read::Balance
+            } else {
+                Read::BalanceReport
+            },
+            &password,
+            &mut progress,
+        ),
+        Action::History => wallet.read(
+            if cli.json {
+                Read::History
+            } else {
+                Read::HistoryReport
+            },
+            &password,
+            &mut progress,
+        ),
     }
 }

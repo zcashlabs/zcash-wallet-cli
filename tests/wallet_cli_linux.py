@@ -21,6 +21,8 @@ def confirm_disposable_backup(screen):
 
 
 class WalletCLI(unittest.TestCase):
+    presentation = "json"
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -32,8 +34,9 @@ class WalletCLI(unittest.TestCase):
         output = tempfile.TemporaryFile(mode="w+")
         pid, terminal = pty.fork()
         if not pid:
-            os.dup2(output.fileno(), 1)
-            os.execv(self.binary, [str(self.binary), "--json", "--wallet-dir",
+            if self.presentation != "terminal":
+                os.dup2(output.fileno(), 1)
+            os.execv(self.binary, [str(self.binary), *(["--json"] if self.presentation == "json" else []), "--wallet-dir",
                                    str(self.root / name), *args])
         buffer = b""
         deadline = time.monotonic() + 100
@@ -75,6 +78,12 @@ class WalletCLI(unittest.TestCase):
             self.assertEqual(os.waitstatus_to_exitcode(status), -signal.SIGKILL)
             return None
         self.assertEqual(os.waitstatus_to_exitcode(status) == 0, success, stdout)
+        if self.presentation == "redirected":
+            return {"stdout": stdout, "progress": buffer.decode().replace("\r\n", "\n")}
+        if self.presentation == "terminal":
+            return buffer.decode().replace("\r\n", "\n")
+        if self.presentation == "text":
+            return stdout
         if success:
             return json.loads(stdout)
         result = json.loads(stdout)

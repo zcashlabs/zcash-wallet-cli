@@ -34,6 +34,8 @@ fn print_value(v: &Value, cli: &Cli) -> Result<()> {
                 }
             }
         }
+    } else if let Some(text) = v.as_str() {
+        writeln!(output, "{text}")?;
     } else {
         writeln!(output, "{v}")?;
     }

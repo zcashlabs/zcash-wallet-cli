@@ -2,12 +2,13 @@ import { accountIndex, blockHash, diversifierIndex, createLightClient, createWal
 import type { BuiltinNetwork, Network, WalletClient } from '@zcashlabs/zcash.js';
 import { listPayments, payment, PaymentError, shieldPolicy } from './payments.js';
 import type { Approve, PaymentAction } from './payments.js';
+import { balanceReport, historyReport } from './reports.js';
 import { createInterface } from 'node:readline';
 import { readFileSync } from 'node:fs';
 
 interface Request {
   protocol: 1;
-  action: 'tip' | 'init' | 'restore' | 'watch' | 'sync' | 'address' | 'balance' | 'history' | 'probe' | 'transparentAddress' | 'payment';
+  action: 'tip' | 'init' | 'restore' | 'watch' | 'sync' | 'address' | 'balance' | 'history' | 'probe' | 'transparentAddress' | 'payment' | 'balanceReport' | 'historyReport';
   payment?: PaymentAction;
   endpoint: string;
   db: string;
@@ -110,13 +111,18 @@ async function execute(input: Request, network: Network | BuiltinNetwork, approv
         if (!approve || !input.payment) throw new Error('protocol');
         return await payment(wallet, accounts[0], input.payment, approve);
       case 'balance': return await wallet.getBalance({ accountId });
-      case 'history': {
+      case 'balanceReport': return balanceReport(await wallet.getBalance({ accountId }));
+      case 'history':
+      case 'historyReport': {
         const items = [];
         let cursor: string | undefined;
         for (;;) {
           const page = await wallet.getHistory({ accountId, limit: 200, ...(cursor ? { cursor } : {}) });
           items.push(...page.items);
-          if (!page.nextCursor) return { items, scan: page.scan, historyComplete: page.historyComplete };
+          if (!page.nextCursor) {
+            if (input.action === 'historyReport') return historyReport(items, await listPayments(wallet), page.scan);
+            return { items, scan: page.scan, historyComplete: page.historyComplete };
+          }
           cursor = page.nextCursor;
         }
       }

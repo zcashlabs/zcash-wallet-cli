@@ -11,7 +11,7 @@ import { createRequire } from 'node:module';
 const bundle = resolve(process.env.ZCASH_WALLET_TEST_BUNDLE);
 const root = await mkdtemp(join(tmpdir(), 'zcash-wallet-payment-test-'));
 const sdk = join(bundle, 'node_modules/@zcashlabs/zcash.js/dist/src');
-const { parseZec } = await import(pathToFileURL(join(sdk, 'index.js')));
+const { parseZec, formatZec } = await import(pathToFileURL(join(sdk, 'index.js')));
 const { withTestTHS } = await import(pathToFileURL(join(sdk, 'testing.js')));
 const grpc = createRequire(join(bundle, 'package.json'))('@grpc/grpc-js');
 const profiles = join(root, 'profiles');
@@ -47,6 +47,11 @@ async function transfer(ths, sender, receiver, amount, memo) {
   assert.equal(outputs[0].recipient, destination);
   assert.equal(outputs[0].amountZEC, amount);
   assert.equal(outputs[0].memo?.text, memo);
+  const pendingTxid = sent.value.payment.steps[0].txid;
+  const pending = (await call(sender, ['history'], {presentation: 'text'})).value;
+  const pendingRow = pending.split('\n').findIndex(line => line.trim() === pendingTxid);
+  assert.ok(pendingRow > 0, 'submitted transaction appears in history');
+  assert.doesNotMatch(pending.split('\n')[pendingRow - 1], /Mined at block/);
 
   await ths.produceBlock(5);
   await call(sender, ['sync']);
@@ -65,6 +70,15 @@ async function transfer(ths, sender, receiver, amount, memo) {
     assert.equal(history.length, 1, 'exactly one matching transaction in ' + profile);
     assert.equal(BigInt(history[0].balanceDelta), delta);
     assert.equal(history[0].minedHeight, observation.inclusion.height);
+    const human = (await call(profile, ['history'], {presentation: 'text'})).value.split('\n');
+    assert.equal(human.filter(line => line.trim() === txid).length, 1);
+    const row = human[human.findIndex(line => line.trim() === txid) - 1];
+    assert.ok(row.includes((profile === sender ? 'Sent ' : 'Received ') + amount + ' ZEC'));
+    assert.ok(row.includes('Mined at block ' + observation.inclusion.height));
+    if (profile === sender) assert.ok(row.includes('Fee ' + formatZec(fee) + ' ZEC'));
+    const data = (await call(profile, ['balance'])).value;
+    assert.ok((await call(profile, ['balance'], {presentation: 'text'})).value
+      .startsWith('Spendable now: ' + formatZec(BigInt(data.amounts.ironwood.spendable)) + ' ZEC\n'));
   }
   return txid;
 }
@@ -78,6 +92,8 @@ async function verifyReceivingWallet(ths, endpoint, payerAddress, hooks) {
   await ths.produceBlock(3);
   await receiver(['sync']);
   assert.equal((await receiver(['balance'])).value.amounts.total, '0');
+  const empty = (await cli(['balance'], {profile: 'receiver', presentation: 'text'})).value;
+  assert.ok(empty.startsWith('Spendable now: 0 ZEC\n') && empty.includes('Scan complete'));
 
   const before = hooks.attempts.length;
   const unfunded = await cli(['send', payerAddress, '1'], { profile: 'receiver', success: false });
@@ -236,6 +252,8 @@ try {
       assert.equal((await cli(['resume', op])).value.payment.steps[0].observation.state, 'mined');
       assert.equal(proxy.hooks.attempts.length, 1);
 
+      const eligible = (await cli(['balance'], {presentation: 'text'})).value;
+      assert.ok(eligible.includes('Transparent funds ready for shielding (before fees): 0.002 ZEC'));
       proxy.hooks.drop = 'before';
       const shielding = await cli(['shield'], {decision: 'approve'});
       const shieldId = shielding.reviews[0].operationId;
@@ -249,6 +267,9 @@ try {
       await ths.produceBlock(5);
       await cli(['sync']);
       assert.equal((await cli(['balance'])).value.amounts.transparent.regular.total, '0');
+      const shieldHistory = (await cli(['history'], {presentation: 'text'})).value.split('\n');
+      const row = shieldHistory[shieldHistory.findIndex(line => line.trim() === txid) - 1];
+      assert.ok(row.includes('Shielding') && row.includes('Mined at block') && row.includes('Fee '));
       assert.equal((await cli(['resume', shieldId])).value.payment.steps[0].observation.state, 'mined');
 
       await cli(['send', address, '0.000000001'], {success: false});

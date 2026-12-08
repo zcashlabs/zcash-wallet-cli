@@ -115,7 +115,7 @@ zcash-wallet-cli balance
 zcash-wallet-cli history
 ```
 
-A new, unfunded wallet should show zero after sync. Balances are in zatoshis (100,000,000 per ZEC). To exercise payments with test coins, follow the [wallet test guide](testing/test-wallet.md).
+`balance` shows how much ZEC you can send now, pending shielded funds and transparent funds available for shielding before fees. A partial scan shows its last fully scanned block. An unfunded wallet with a complete scan shows zero. If the balance is unavailable, sync again. `history` shows the local payment state, transaction ID, and the mined block and outgoing fee when known. Run `sync` to refresh your wallet. For scripts, `--json balance` and `--json history` return the original SDK fields with monetary amounts in zatoshis (100,000,000 per ZEC). To exercise payments with test coins, follow the [wallet test guide](testing/test-wallet.md).
 
 ## After a new SSH login
 
