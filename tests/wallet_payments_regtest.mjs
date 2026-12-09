@@ -362,6 +362,16 @@ try {
       await cli(['send', 'zcash:' + address + '?amount=0.01&amount.1=0.02'], {success: false});
       assert.equal(proxy.hooks.attempts.length, 3);
       await verifyReceivingWallet(ths, proxy.endpoint, address, proxy.hooks);
+      // Keep the relay's event loop alive while the release binaries sync through it.
+      const updateTest = fileURLToPath(new URL('./test_wallet_update.py', import.meta.url));
+      await new Promise((ok, fail) => {
+        const child = spawn('python3', [updateTest, 'Update.test_reopen_and_sync_across_update', '-v'], {
+          stdio: 'inherit', env: {...process.env, UPDATE_REGTEST_HELPER:testBundle, UPDATE_REGTEST_ENDPOINT:proxy.endpoint,
+            ZCASH_WALLET_TEST_PREVIOUS:join(dirname(process.env.THS_BINARY),'wallet-cli-0.0.1'),
+            ZCASH_WALLET_TEST_NEXT:join(dirname(process.env.THS_BINARY),'wallet-cli-0.0.2')}});
+        child.on('error', fail);
+        child.on('close', code => code === 0 ? ok() : fail(Error('Wallet update reopen test failed')));
+      });
       const beforeMemo = proxy.hooks.attempts.length;
       const uri = 'zcash:' + address + '?amount=0.001&memo=' + Buffer.from('regtest memo').toString('base64url');
       const memoSend = await cli(['send', uri, '--request-id', 'repeatable-memo-payment'], {decision:'approve'});

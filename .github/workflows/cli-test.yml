@@ -105,16 +105,14 @@ jobs:
         env:
           ZCASH_WALLET_TEST_BUNDLE: ${{ runner.temp }}/wallet
         run: sh scripts/test-wallet-payments.sh
-      - name: Check wallet upgrade and failed reopen
+      - name: Check signed update failures and encrypted database reopen
+        env:
+          ZCASH_WALLET_TEST_BUNDLE: ${{ runner.temp }}/wallet
+          ZCASH_WALLET_TEST_PREVIOUS: ${{ github.workspace }}/target/update-fixtures/wallet-cli-0.0.1
+          ZCASH_WALLET_TEST_NEXT: ${{ github.workspace }}/target/update-fixtures/wallet-cli-0.0.2
         run: |
-          for version in 0.0.1 0.0.2; do
-            ZCASH_WALLET_RELEASE_VERSION="$version" cargo build --locked --bin zcash-wallet-cli
-            cp target/debug/zcash-wallet-cli "$RUNNER_TEMP/wallet-cli-$version"
-          done
-          ZCASH_WALLET_TEST_BUNDLE="$RUNNER_TEMP/wallet" \
-          ZCASH_WALLET_TEST_PREVIOUS="$RUNNER_TEMP/wallet-cli-0.0.1" \
-          ZCASH_WALLET_TEST_NEXT="$RUNNER_TEMP/wallet-cli-0.0.2" \
-            python3 tests/wallet_cli_linux.py WalletCLI.test_upgrade_reopens_private_copy -v
+          python3 tests/test_wallet_update.py -v
+          python3 tests/wallet_cli_linux.py WalletCLI.test_upgrade_reopens_private_copy -v
       - uses: actions/upload-artifact@v4
         if: inputs.version != ''
         with:

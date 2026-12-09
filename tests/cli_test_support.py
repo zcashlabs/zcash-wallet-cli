@@ -57,9 +57,16 @@ else:
     assert base in (repo + '/releases/download/' + tag,
                     'https://github.com/sigstore/cosign/releases/download/v3.1.4')
     src = Path(os.environ['ASSETS'], name)
+    if '--head' in args:
+        print('200' if src.is_file() else '404', end='')
+        sys.exit(0)
     if not src.is_file():
         sys.exit(22)
-    shutil.copyfile(src, args[args.index('--output') + 1])
+    dest = Path(args[args.index('--output') + 1])
+    if name == os.environ.get('PARTIAL_ASSET'):
+        dest.write_bytes(src.read_bytes()[:32])
+        sys.exit(18)
+    shutil.copyfile(src, dest)
 """)
         # Isolate the network signature boundary. The release workflow also runs this
         # installer against the real signed assets and the production Cosign binary.
