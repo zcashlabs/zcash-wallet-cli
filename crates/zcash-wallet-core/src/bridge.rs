@@ -92,6 +92,8 @@ pub(super) struct Request<'a> {
     pub height: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hash: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub amount: Option<&'a str>,
 }
 
 pub(super) fn call(

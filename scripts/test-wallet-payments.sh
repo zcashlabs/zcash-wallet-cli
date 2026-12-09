@@ -38,6 +38,10 @@ case "$(uname -s)/$(uname -m)" in
 esac
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
+if [ "$mode" = automated ]; then
+    cargo build --locked --example decode_terminal_qr --manifest-path "$root/Cargo.toml" --target-dir "$root/target"
+    cp "$root/target/debug/examples/decode_terminal_qr" "$stage/decode_terminal_qr"
+fi
 for component in ths ths-runtime; do
     archive="$component-$target.tar.gz"
     expected=$launcher_hash
@@ -54,7 +58,7 @@ revision=51c0dd8835a768c3b8c5688b4011c1efd81a1360
 git init -q "$node_src"
 git -C "$node_src" fetch -q --depth 1 https://github.com/zcashlabs/zovereign.git "$revision"
 git -C "$node_src" checkout -q --detach "$revision"
-# Exercise the same lightwalletd that ships in Zovereign, including its scan-start behavior.
+# Funded Regtest uses the pinned lightwalletd fixture for its scan-start behavior.
 if [ "$(uname -s)" = Darwin ]; then
     # Run the wallet and node natively on macOS runners, which have no Docker engine.
     revision=e7436d2adb9ab5828eb8a27de534e16218841fc2
@@ -72,7 +76,7 @@ if [ "$(uname -s)" = Darwin ]; then
         cp "$node_src"/docker/lightwalletd/*.go cmd/
         CGO_ENABLED=0 go build -mod=readonly -trimpath -buildvcs=false -o "$stage/ths-runtime/bin/lightwalletd" .
     )
-    ZCASH_WALLET_TEST_MODE="$mode" \
+    ZCASH_WALLET_TEST_QR_DECODER="$stage/decode_terminal_qr" ZCASH_WALLET_TEST_MODE="$mode" \
         ZCASH_WALLET_TEST_BINARY="$bin_dir/$(basename "$cli")" ZCASH_WALLET_TEST_BUNDLE="$bundle" \
         THS_BINARY="$stage/ths" THS_RUNTIME_DIR="$stage/ths-runtime" \
         "$bundle/bin/node" "$root/tests/wallet_payments_regtest.mjs"
@@ -90,6 +94,6 @@ docker run --rm "$@" --network none \
     --mount "type=bind,src=$bundle,dst=/bundle,readonly" \
     --mount "type=bind,src=$stage,dst=/tools,readonly" \
     -e ZCASH_WALLET_TEST_MODE="$mode" -e ZCASH_WALLET_TEST_BINARY=/test/zcash-wallet-cli -e ZCASH_WALLET_TEST_BUNDLE=/bundle \
-    -e THS_BINARY=/tools/ths -e THS_RUNTIME_DIR=/tools/ths-runtime \
+    -e ZCASH_WALLET_TEST_QR_DECODER=/tools/decode_terminal_qr -e THS_BINARY=/tools/ths -e THS_RUNTIME_DIR=/tools/ths-runtime \
     python:3.13-slim-trixie@sha256:7249d5587b78209a006dc4a3b5340678f84ea729239193aa559962cd8c1fce50 \
     /bundle/bin/node /tests/wallet_payments_regtest.mjs

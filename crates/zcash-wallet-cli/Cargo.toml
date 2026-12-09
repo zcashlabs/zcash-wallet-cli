@@ -9,6 +9,10 @@ license.workspace = true
 name = "zcash-wallet-cli"
 path = "src/main.rs"
 
+[[example]]
+name = "decode_terminal_qr"
+path = "../../tests/decode_terminal_qr.rs"
+
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
@@ -16,6 +20,10 @@ zcash-wallet-core = { path = "../zcash-wallet-core" }
 rpassword = "7"
 zeroize = "1"
 serde_json.workspace = true
+qrcode = { version = "0.14.1", default-features = false }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+quircs = "0.10"

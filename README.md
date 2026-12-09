@@ -23,8 +23,10 @@ Start on the computer where you want to keep the wallet. The [wallet setup guide
 
    ```sh
    zcash-wallet-cli sync
-   zcash-wallet-cli address
+   zcash-wallet-cli receive
    zcash-wallet-cli balance
    ```
+
+To request a specific amount, run `zcash-wallet-cli receive --amount 0.002` and share the link or terminal QR. [Request a payment](docs/wallet.md#request-a-payment)
 
 [Payments and recovery](docs/wallet.md#send-and-shield) · [Test the wallet on macOS or Linux](docs/testing/test-wallet.md) · [Set up a Zovereign node](https://github.com/zcashlabs/zovereign#run-a-node-and-local-wallet)

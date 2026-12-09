@@ -1,6 +1,6 @@
-import { accountIndex, blockHash, diversifierIndex, createLightClient, createWalletClient, isZcashError, resolveBirthday } from '@zcashlabs/zcash.js';
+import { accountIndex, blockHash, formatZec, diversifierIndex, createLightClient, createWalletClient, isZcashError, resolveBirthday } from '@zcashlabs/zcash.js';
 import type { BuiltinNetwork, Network, WalletClient } from '@zcashlabs/zcash.js';
-import { listPayments, payment, PaymentError, shieldPolicy } from './payments.js';
+import { listPayments, payment, paymentAmount, PaymentError, shieldPolicy } from './payments.js';
 import type { Approve, PaymentAction } from './payments.js';
 import { balanceReport, historyReport } from './reports.js';
 import { createInterface } from 'node:readline';
@@ -17,6 +17,7 @@ interface Request {
   birthday?: number;
   height?: number;
   hash?: string;
+  amount?: string;
 }
 
 function emit(type: string, data: unknown) {
@@ -93,6 +94,7 @@ async function execute(input: Request, network: Network | BuiltinNetwork, approv
         ...result, balance: await wallet.getBalance({ accountId }),
       }));
       case 'address': {
+        const amount = input.amount === undefined ? undefined : formatZec(paymentAmount(input.amount));
         const request = { format: 'unified', transparent: 'omit', sapling: 'omit', ironwood: 'require' } as const;
         // Keep the shielded address outside the SDK's low-index transparent address allocation.
         // Read an issued address before calling at(), which records a new exposure.
@@ -100,7 +102,8 @@ async function execute(input: Request, network: Network | BuiltinNetwork, approv
         const existing = (await wallet.addresses.list({ accountId })).find(record => record.index === index);
         if (existing && !existing.intendedPools.every(pool => pool === 'ironwood')) throw new Error('address policy');
         const record = existing ?? await wallet.addresses.at({ accountId, index, request });
-        return { address: record.address };
+        return amount === undefined ? { address: record.address }
+          : { address: record.address, uri: `zcash:${record.address}?amount=${amount}` };
       }
       case 'transparentAddress': {
         const request = { format: 'transparent' } as const;

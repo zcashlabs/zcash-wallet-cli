@@ -110,7 +110,7 @@ sh scripts/test-wallet-payments.sh
 
 | Wallet action | What the suite verifies |
 | --- | --- |
-| Receive a shielded payment | A second wallet creates its own address. After mining and syncing, its balance increases by the exact payment and the sender pays the amount plus the reviewed fee. |
+| Receive a shielded payment | Bob requests 0.002 ZEC. An independent decoder reads the terminal QR and compares it to the printed link. Alice approves that link and Bob receives exactly 0.002 ZEC after mining and syncing. |
 | Spend the received funds | The recipient sends some funds back. Both wallets record each transfer once, with the same transaction ID and mined height and the correct balance change. |
 | Recover a funded wallet | Two fresh profiles restore the same encrypted backup. One scans from the original birthday and one performs a full scan. Each must recover the same address, remaining balance and both mined transaction IDs. |
 | Review and validate a send | The suite checks the memo and payment output, cancellation, an unfunded spend, invalid decimal precision, ambiguous payment URIs, and a repeated request ID. |
@@ -163,16 +163,25 @@ bob balance
 
 Manual mining is enabled. If the faucet prints a txid and then reports `pending (broadcast)`, run the mine command next. Avoid requesting a second payment. Expect Alice to hold 5,000,000 zatoshis and Bob to hold zero. Mining before syncing moves the chain past both wallets' birthdays. An unavailable amount differs from a confirmed zero.
 
-**3. Check cancellation, then pay Bob.**
+**3. Request exactly 0.002 ZEC, check cancellation, then pay Bob.**
+
+In the same Regtest shell, show Bob's shielded address and QR, then capture the plain link. Compare the address with `$B`.
 
 ```bash
-alice send "$B" 0.002
+zcash-wallet-cli --wallet-dir "$BOB" receive
+zcash-wallet-cli --wallet-dir "$BOB" receive --amount 0.002
+REQUEST=$(zcash-wallet-cli --wallet-dir "$BOB" receive --amount 0.002)
+test "$REQUEST" = "zcash:$B?amount=0.002" && echo "Request matches Bob and the amount"
 ```
 
-Press Enter at the approval prompt to cancel. The result should report an abandoned payment. Run the next send, enter a test memo, review the amount and fee, and type `approve`. Save the operation ID shown in the result.
+```bash
+alice send "$REQUEST"
+```
+
+Press Enter at the approval prompt to cancel. The result should report an abandoned payment. Run the next send, check Bob’s address, exactly 0.002 ZEC and the fee, then type `approve`. Save the operation ID shown in the result.
 
 ```bash
-alice send "$B" 0.002 --memo
+alice send "$REQUEST"
 chain mine 5 && chain wait
 alice sync
 bob sync
@@ -184,7 +193,9 @@ read -rp "Alice's send operation ID: " SEND_ID
 alice resume "$SEND_ID"
 ```
 
-Bob should have 200,000 zatoshis. Alice's balance should have fallen by exactly 200,000 zatoshis plus the reviewed fee. Find one entry with the same txid and mined height in each history. The memo is visible in the sender's review; the history command returns transaction summaries. The receipt from `resume` should say `mined`.
+Bob should have 200,000 zatoshis. Alice's balance should have fallen by exactly 200,000 zatoshis plus the reviewed fee. Find one entry with the same txid and mined height in each history. The receipt from `resume` should say `mined`.
+
+**Optional phone compatibility check.** In a separate mainnet wallet terminal, run `zcash-wallet-cli receive --amount 0.002` and scan its QR with a wallet that supports ZIP 321. Match the displayed recipient and amount to the CLI, then cancel before approval.
 
 To check the terminal reports after the transfer, run `zcash-wallet-cli --wallet-dir "$BOB" balance` and `zcash-wallet-cli --wallet-dir "$ALICE" history`. Compare the received amount, transaction ID, mined height and outgoing fee with the payment you approved.
 

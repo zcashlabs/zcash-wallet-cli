@@ -25,6 +25,13 @@ export class PaymentError extends Error {
 
 function invalid(): never { throw new PaymentError('INVALID_PAYMENT_REQUEST'); }
 
+export function paymentAmount(amount: string | undefined): bigint {
+  if (!amount || !/^(0|[1-9][0-9]{0,7})(\.[0-9]{1,8})?$/.test(amount)) invalid();
+  const value = parseZec(amount);
+  if (value <= 0n || value > 21_000_000n * 100_000_000n) invalid();
+  return value;
+}
+
 function parseSend(action: Extract<PaymentAction, { kind: 'send' }>) {
   let { recipient, amount } = action;
   let memo: MemoInput | undefined = action.memo === undefined ? undefined : { text: action.memo };
@@ -47,9 +54,8 @@ function parseSend(action: Extract<PaymentAction, { kind: 'send' }>) {
       } else invalid();
     }
   }
-  if (!amount || !/^(0|[1-9][0-9]*)(\.[0-9]{1,8})?$/.test(amount)) invalid();
-  const value = parseZec(amount);
-  if (value <= 0n || (memo?.text !== undefined && Buffer.byteLength(memo.text) > 512)) invalid();
+  const value = paymentAmount(amount);
+  if (memo?.text !== undefined && Buffer.byteLength(memo.text) > 512) invalid();
   return { to: recipient, amount: value, ...(memo ? { memo } : {}) };
 }
 
