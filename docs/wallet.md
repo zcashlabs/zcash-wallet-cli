@@ -59,54 +59,33 @@ builds the helper for your CPU. The last command prints its bundled Node.js vers
 )
 ```
 
-## Choose your endpoint
+<a id="choose-your-endpoint"></a>
+<a id="first-use"></a>
 
-On a managed Zovereign node, run `zovereign health` on the node host. Continue when it reports `ready: true`. The default wallet port is `9067`. If you set a custom port, use `HostPort` under `bindings` in the output of `zovereign --json connect`.
+## Run the wallet for the first time
 
-**Wallet and node on the same computer:** Open the wallet terminal on that computer and run:
+Use a private terminal. A signed installation finds or installs its matching helper automatically. For a source build, complete the helper step above first.
 
 ```sh
-export WALLET_ENDPOINT=http://127.0.0.1:9067
+zcash-wallet-cli
 ```
 
-Then [probe the endpoint and open your wallet](#first-use). If you already have a trusted HTTPS wallet endpoint, set `WALLET_ENDPOINT` to its full URL instead.
+1. Choose **Create a wallet** or **Restore a wallet**. If you have already saved a working connection, the wallet uses it.
+2. Choose **This computer** to use a local Zovereign node. Press Enter for the default wallet server at `http://127.0.0.1:9067`, or enter your wallet server URL. For SSH, choose **A server over SSH** as described below. The wallet checks the connection before requesting recovery words.
+3. Choose your wallet encryption passphrase. For a new wallet, write down the 24 recovery words privately and confirm them. To restore, enter the approximate creation date or press Enter for a full scan, then enter your original recovery words at the hidden prompt. Keep the printed birthday height with your backup.
+4. Your shielded address appears before the wallet scans for payments. You can receive at that address while syncing. Wait for sync to finish before checking the balance. If you exit after the wallet was saved, reopen it with the same command and run `zcash-wallet-cli sync` to continue.
 
 <a id="use-a-mac-wallet-with-a-node-on-your-linux-server"></a>
 
 ### Connect to a node on another computer
 
-1. Open a **second terminal on the wallet computer** for SSH. Replace `user@your-node` with your SSH login. If the node uses a custom wallet port, change the final `9067`. Keep the tunnel running while you use the wallet.
+Choose **A server over SSH**. Enter the login you normally use with SSH, such as `alice@my-node`, or an alias from your SSH config. Press Enter for the remote wallet port (`9067` on a standard Zovereign installation). The CLI picks a local port and opens a tunnel for you. SSH uses its usual host key check and login on your computer. The node needs a working SSH login with port forwarding and a Unix shell.
 
-   ```sh
-   ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 \
-     -L 127.0.0.1:29069:127.0.0.1:9067 user@your-node
-   ```
+If the connection fails, check that you can log in with `ssh alice@my-node`. On the node host run `zovereign health` and check the published wallet port with `zovereign --json connect`. Retry in the wallet. Only a connection that passes the guided check is saved.
 
-2. Back in **your original wallet terminal**, set the local end of the tunnel. Use this terminal for all wallet commands.
+## Daily commands
 
-   ```sh
-   export WALLET_ENDPOINT=http://127.0.0.1:29069
-   ```
-
-A quiet SSH terminal after login is expected. If SSH reports `Address already in use`, pick another local port and replace `29069` in **both** commands. For a side-by-side node test, use the host port for the Ztreamer instance you intend to test. For example, a relay listening on the node host at `19069` goes in place of `9067`; the wallet still uses `29069`. A standard installation already publishes its wallet port on host loopback.
-
-<a id="first-use"></a>
-
-## Connect and create your wallet
-
-```sh
-zcash-wallet-cli --json probe "$WALLET_ENDPOINT"
-```
-
-Look for `"chain":"main"` and a recent `height`. If you get `TRANSPORT_ERROR` or `connection refused`, check the same host port **on the node host** with `zovereign --json connect --test http://127.0.0.1:9067` (substitute your actual port). If that works, check that the SSH tunnel is still open and the wallet URL uses its local port.
-
-For a **new wallet**, run this once in a private terminal. Choose a passphrase, confirm your backup, and save your 24 recovery words and birthday height privately.
-
-```sh
-zcash-wallet-cli init --endpoint "$WALLET_ENDPOINT"
-```
-
-If you already have a wallet, use the same login and wallet directory. To move it to a different server, run `zcash-wallet-cli endpoint "$WALLET_ENDPOINT"` and confirm. To recover an account, use [wallet recovery](#recovery-and-watch-only-access).
+Run `zcash-wallet-cli` again to see your shielded address, last scanned block, spendable balance when available, and one next action. You can also run commands directly:
 
 ```sh
 zcash-wallet-cli sync
@@ -114,6 +93,8 @@ zcash-wallet-cli receive
 zcash-wallet-cli balance
 zcash-wallet-cli history
 ```
+
+For scripts, pass an explicit command. For example, `zcash-wallet-cli --json probe http://127.0.0.1:9067` checks a local wallet server. To switch servers, run `zcash-wallet-cli endpoint URL` and confirm.
 
 `balance` shows how much ZEC you can send now, pending shielded funds and transparent funds available for shielding before fees. A partial scan shows its last fully scanned block. An unfunded wallet with a complete scan shows zero. If the balance is unavailable, sync again. `history` shows the local payment state, transaction ID, and the mined block and outgoing fee when known. Run `sync` to refresh your wallet. For scripts, `--json balance` and `--json history` return the original SDK fields with monetary amounts in zatoshis (100,000,000 per ZEC). To exercise payments with test coins, follow the [wallet test guide](testing/test-wallet.md).
 
@@ -123,11 +104,11 @@ You can press **Ctrl+C** and run `zcash-wallet-cli sync` again. The wallet conti
 
 ## After a new SSH login
 
-Log in as the same user. For a remote node, reopen the SSH tunnel on the same local port. Run `zcash-wallet-cli sync` and `zcash-wallet-cli balance` from any directory. Your default profile is `~/.local/share/zovereign/wallet/profile/profile.json`.
+Log in as the same user and run `zcash-wallet-cli` from any directory. For a connection saved with **A server over SSH**, the CLI reconnects when needed. If you saved a URL pointing to a manually started tunnel, reopen that tunnel first. Your default profile is `~/.local/share/zovereign/wallet/profile/profile.json`.
 If you use an absolute `XDG_DATA_HOME`, it is under `$XDG_DATA_HOME/zovereign/wallet/` instead.
 If you chose a custom `--wallet-dir`, keep using that path, for example
 `zcash-wallet-cli --wallet-dir "$HOME/restored-wallet" balance`. Use the same
-path with `zcash-wallet-cli --wallet-dir "$HOME/restored-wallet" endpoint "$WALLET_ENDPOINT"` when changing its server.
+path with `zcash-wallet-cli --wallet-dir "$HOME/restored-wallet" endpoint https://your-wallet-server.example` when changing its server, substituting your server URL.
 
 If the shell can’t find `zcash-wallet-cli`, try `"$HOME/.local/bin/zcash-wallet-cli" --version`.
 If the helper can’t be found, try `"$ZCASH_WALLET_DEV_BUNDLE/bin/node" --version`.

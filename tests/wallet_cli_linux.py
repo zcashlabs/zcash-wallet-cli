@@ -8,6 +8,7 @@ import pty
 import re
 import select
 import signal
+import subprocess
 import tempfile
 import time
 import unittest
@@ -29,7 +30,7 @@ class WalletCLI(unittest.TestCase):
         self.root = Path(temp.name)
         self.binary = Path(os.environ.get("ZCASH_WALLET_TEST_BINARY", "target/debug/zcash-wallet-cli")).resolve()
 
-    def run_wallet(self, name, args, answers, *, success=True, interrupt_review=False, interrupt_above=None):
+    def run_wallet(self, name, args, answers, *, success=True, interrupt_review=False, interrupt_above=None, interrupt_at=None):
         # A full operation journal can exceed a pipe's buffer before the child exits.
         output = tempfile.TemporaryFile(mode="w+")
         pid, terminal = pty.fork()
@@ -54,6 +55,9 @@ class WalletCLI(unittest.TestCase):
                 if not data:
                     break
                 buffer += data
+                if interrupt_at and not sent_interrupt and interrupt_at.encode() in buffer:
+                    os.write(terminal, b"\x03")
+                    sent_interrupt = True
                 if interrupt_above is not None and not sent_interrupt:
                     for height, target in re.findall(rb"Scanned block (\d+) / (\d+) ", buffer):
                         if interrupt_above < int(height) < int(target):
@@ -84,8 +88,8 @@ class WalletCLI(unittest.TestCase):
         if interrupt_review:
             self.assertEqual(os.waitstatus_to_exitcode(status), -signal.SIGKILL)
             return None
-        if interrupt_above is not None:
-            self.assertTrue(sent_interrupt, "scan never reported a newer partial checkpoint")
+        if interrupt_above is not None or interrupt_at:
+            self.assertTrue(sent_interrupt, "wallet did not reach the requested interrupt point")
             self.assertIn(os.waitstatus_to_exitcode(status), (-signal.SIGINT, 128 + signal.SIGINT))
             return buffer.decode().replace("\r\n", "\n")
         self.assertEqual(os.waitstatus_to_exitcode(status) == 0, success, stdout)
@@ -117,6 +121,73 @@ class WalletCLI(unittest.TestCase):
         self.assertEqual(json.loads(metadata.read_text()), record)
         self.run_wallet("existing", ["endpoint", second, "--yes"], [])
         self.assertEqual(json.loads(metadata.read_text()), {**record, "endpoint": second})
+
+    def test_no_command_in_scripts_leaves_profile_untouched(self):
+        root = self.root / "unused"
+        for flags in ([], ["--json"]):
+            result = subprocess.run([self.binary, "--wallet-dir", root, *flags], stdin=subprocess.DEVNULL,
+                                    capture_output=True, text=True, timeout=5)
+            self.assertNotEqual(result.returncode, 0)
+            message = json.loads(result.stdout)["error"] if flags else result.stderr
+            self.assertIn("--help", message)
+            self.assertFalse(root.exists())
+
+    @unittest.skipUnless(os.environ.get("ZCASH_WALLET_GUIDED_REGTEST"), "disposable guided Regtest")
+    def test_guided_first_run(self):
+        endpoint = os.environ["ZCASH_WALLET_GUIDED_REGTEST"]
+        self.presentation = "terminal"
+        pwd = "Disposable guided test passphrase"
+        unlock = [("Wallet encryption passphrase: ", pwd)]
+        passwords = unlock + [("Confirm wallet encryption passphrase: ", pwd)]
+        def node():
+            login = os.environ.get("ZCASH_WALLET_GUIDED_SSH_LOGIN")
+            if login:
+                from urllib.parse import urlsplit
+                return [("Choose a number: ", "2"), ("SSH login (user@server or config alias): ", login),
+                        ("on that server [9067]: ", str(urlsplit(endpoint).port))]
+            return [("Choose a number: ", "1"), ("[http://127.0.0.1:9067]: ", endpoint)]
+        words = []
+        def record_disposable_phrase(screen):
+            words.append(confirm_disposable_backup(screen))
+            return words[0]
+
+        # Fail a real probe, then choose the working node before revealing a backup.
+        created = self.run_wallet("guided", [],
+            [("Choose a number: ", "1"), ("Choose a number: ", "1"),
+             ("[http://127.0.0.1:9067]: ", "http://127.0.0.1:1"), ("Choose a number: ", "2"),
+             *node(), *passwords, ("confirm your backup: ", record_disposable_phrase)])
+        self.assertRegex(created, "Sync complete at block|Reached the current sync target")
+        address = created.split("Your shielded receiving address\n")[1].splitlines()[0]
+        self.assertTrue(address.startswith("u"))
+        record = self.root / "guided/profile/profile.json"
+        before = record.read_bytes()
+        reopened = self.run_wallet("guided", [], unlock.copy())
+        self.assertIn(address, reopened)
+        self.assertNotIn(pwd, reopened)
+        self.assertRegex(reopened, "Spendable at last scan: 0 ZEC|Spendable balance is unavailable")
+        self.assertRegex(reopened, "Scanned through block|first block")
+        self.assertIn("Your node is at block", reopened)
+        self.assertEqual(reopened.count("Next:"), 1)
+        self.assertEqual(record.read_bytes(), before)
+
+        # Reuse a saved route. Interrupt after the restored profile is durable.
+        self.run_wallet("recovered", ["endpoint", json.loads(before)["endpoint"]], [])
+        self.run_wallet("recovered", [],
+            [("Choose a number: ", "2"), ("Roughly when did you create this wallet?", ""),
+             *passwords, ("English recovery phrase: ", words[0])], interrupt_at="Scanning for payments.")
+        record = self.root / "recovered/profile/profile.json"
+        before = record.read_bytes()
+        self.assertIn(address, self.run_wallet("recovered", [], unlock.copy()))
+        self.assertIn("Sync complete", self.run_wallet("recovered", ["sync"], unlock.copy()))
+        self.assertIn(address, self.run_wallet("recovered", ["receive"], unlock.copy()))
+        self.assertEqual(record.read_bytes(), before)
+
+        # A restored wallet has a scanned balance even if the saved node goes offline.
+        self.run_wallet("recovered", ["endpoint", "http://127.0.0.1:1", "--yes"], [])
+        offline = self.run_wallet("recovered", [], [("Choose a number: ", "4"), *unlock])
+        self.assertIn("last saved scan", offline)
+        self.assertIn("Spendable at last scan: 0 ZEC", offline)
+        self.assertIn(address, offline)
 
     def test_viewing_key_cannot_sign(self):
         from wallet_helper_linux import PUBLIC_VIEWING_KEY

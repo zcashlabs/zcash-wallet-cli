@@ -18,6 +18,7 @@ anyhow.workspace = true
 clap.workspace = true
 zcash-wallet-core = { path = "../zcash-wallet-core" }
 rpassword = "7"
+rustix = { version = "1", features = ["termios"] }
 zeroize = "1"
 serde_json.workspace = true
 qrcode = { version = "0.14.1", default-features = false }

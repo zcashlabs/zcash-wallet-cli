@@ -11,21 +11,15 @@ Start on the computer where you want to keep the wallet. The [wallet setup guide
 
 ## Use the wallet
 
-1. Choose the address for [a node on this computer](docs/wallet.md#choose-your-endpoint) or [a node on another computer](docs/wallet.md#connect-to-a-node-on-another-computer). The guide sets `WALLET_ENDPOINT` for your terminal.
-2. Verify that address, then create a disposable wallet in a private terminal. Save its recovery words and birthday height. If you already have a wallet, go straight to sync.
+After installing, open a private terminal on the computer where you want to keep the wallet and run:
 
-   ```sh
-   zcash-wallet-cli --json probe "$WALLET_ENDPOINT"
-   zcash-wallet-cli init --endpoint "$WALLET_ENDPOINT"
-   ```
+```sh
+zcash-wallet-cli
+```
 
-3. Sync, display your receiving address and check your balance.
+Choose **Create a wallet** or **Restore a wallet**. The CLI checks your saved node connection, or helps you connect to a local node or a server over SSH. Back up your recovery words when prompted. Your shielded receiving address appears and the wallet starts scanning for payments.
 
-   ```sh
-   zcash-wallet-cli sync
-   zcash-wallet-cli receive
-   zcash-wallet-cli balance
-   ```
+Run the same command again to see your address, scan status, and spendable balance. To resume an interrupted scan, run `zcash-wallet-cli sync`. [Guided setup and connection options](docs/wallet.md#first-use)
 
 To request a specific amount, run `zcash-wallet-cli receive --amount 0.002` and share the link or terminal QR. [Request a payment](docs/wallet.md#request-a-payment)
 
