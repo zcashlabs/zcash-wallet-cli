@@ -11,9 +11,11 @@ export type Review = { operationId: string; commitment: string; action: string }
 export type Decision = { approved: boolean; secret?: string };
 export type Approve = (review: Review) => Promise<Decision>;
 
+export const confirmations = { trusted: 3, untrusted: 3, allowZeroConfirmationShielding: false } as const;
+
 export const shieldPolicy: TransactionPolicy = {
   spendPools: ['transparent', 'ironwood'], transparent: 'allow-owned', changePool: 'ironwood',
-  feeRule: 'zip317-standard', confirmations: { trusted: 3, untrusted: 3, allowZeroConfirmationShielding: false },
+  feeRule: 'zip317-standard', confirmations,
   expiry: { kind: 'offset', blocks: 80 }, lockExpiryBlocks: 20, shieldingThreshold: parseZec('0.0001'),
   freshness: { mode: 'require-synced', maxLagBlocks: 0 },
 };
