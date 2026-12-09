@@ -3,18 +3,20 @@ import type { BuiltinNetwork, Network, WalletClient } from '@zcashlabs/zcash.js'
 import { listPayments, payment, paymentAmount, PaymentError, shieldPolicy } from './payments.js';
 import type { Approve, PaymentAction } from './payments.js';
 import { balanceReport, historyReport } from './reports.js';
+import { birthdayByDate } from './birthday.js';
 import { createInterface } from 'node:readline';
 import { readFileSync } from 'node:fs';
 
 interface Request {
   protocol: 1;
-  action: 'tip' | 'init' | 'restore' | 'watch' | 'sync' | 'address' | 'balance' | 'history' | 'probe' | 'transparentAddress' | 'payment' | 'balanceReport' | 'historyReport';
+  action: 'birthdayByDate' | 'tip' | 'init' | 'restore' | 'watch' | 'sync' | 'address' | 'balance' | 'history' | 'probe' | 'transparentAddress' | 'payment' | 'balanceReport' | 'historyReport';
   payment?: PaymentAction;
   endpoint: string;
   db: string;
   key: string;
   secret?: string;
   birthday?: number;
+  date?: string;
   height?: number;
   hash?: string;
   amount?: string;
@@ -60,6 +62,15 @@ async function sync(wallet: WalletClient, input: Request, birthday?: number) {
 
 async function execute(input: Request, network: Network | BuiltinNetwork, approve?: Approve) {
   if (input.protocol !== 1) throw new Error('protocol');
+  if (input.action === 'birthdayByDate') {
+    const light = await createLightClient(input.endpoint, { network });
+    const result = await birthdayByDate(light, input.date ?? '');
+    if (result.height !== undefined) {
+      // Test the previous tree while an interactive caller can still choose a full scan.
+      await resolveBirthday({light, firstScanHeight: result.height});
+    }
+    return result;
+  }
   if (input.action === 'tip') {
     const light = await createLightClient(input.endpoint, { network });
     const { height, hash } = await light.getTip();

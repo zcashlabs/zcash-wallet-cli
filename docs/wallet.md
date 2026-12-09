@@ -185,11 +185,11 @@ The CLI handles one unresolved payment at a time. Use `--request-id` with `send`
 
 ## Recovery and watch-only access
 
-Start with an empty private directory for a second profile. Replace `$BIRTHDAY` with a block at or before the first relevant transaction. If the birthday is unknown, use `--full-scan` instead. A late birthday can omit older funds. The phrase flow supports account index zero and an empty BIP39 passphrase. The encryption passphrase is separate.
+Start with an empty private directory for a second profile. Run `restore` or `watch` and enter the approximate creation date when asked. Press Enter if you don’t know. The CLI uses your selected node to find a block at least a week before the start of that UTC date. A date too late can miss older funds. Choose an earlier date or a full scan if unsure. For scripts, use one of `--date YYYY-MM-DD`, `--birthday HEIGHT` or `--full-scan`. If the node cannot resolve a date, use a full scan and sync when it is reachable. The phrase flow supports account index zero and an empty BIP39 passphrase. The encryption passphrase is separate.
 
 ```sh
-zcash-wallet-cli --wallet-dir "$HOME/restored-wallet" restore --birthday "$BIRTHDAY"
-zcash-wallet-cli --wallet-dir "$HOME/view-wallet" watch --birthday "$BIRTHDAY"
+zcash-wallet-cli --wallet-dir "$HOME/restored-wallet" restore
+zcash-wallet-cli --wallet-dir "$HOME/view-wallet" watch --date 2026-04-01
 zcash-wallet-cli --wallet-dir "$HOME/view-wallet" sync
 ```
 

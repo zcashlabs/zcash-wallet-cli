@@ -160,7 +160,9 @@ async function verifyReceivingWallet(ths, endpoint, payerAddress, hooks) {
   assert.deepEqual(originalHistory.map(item => item.txid), [incoming, outgoing].sort());
   const backup = join(profiles, 'receiver', 'profile', 'recovery.age');
   for (const [profile, scan] of [['restored-birthday', ['--birthday', String(opened.birthday)]],
-                                 ['restored-full', ['--full-scan']]]) {
+                                 ['restored-full', ['--full-scan']],
+                                 ['restored-date', ['--date', new Date(1000 * (await receiver(['history'])).value.items
+                                    .find(item => item.txid === incoming).blockTime).toISOString().slice(0, 10)]]]) {
     const restored = (args, options = {}) => cli(args, { profile, password: 'new disposable password', ...options });
     const args = ['restore', '--endpoint', endpoint, ...scan, '--backup', backup];
     if (profile === 'restored-birthday') {
@@ -175,6 +177,35 @@ async function verifyReceivingWallet(ths, endpoint, payerAddress, hooks) {
     assert.deepEqual(minedHistory(items), originalHistory);
     console.log('Passed funded wallet recovery with ' + scan[0] + ': address, balance, and both mined transactions');
   }
+  // Derive the viewing key from the public Regtest payer seed using the SDK.
+  const {createWalletClient, defineNetwork, encodeNetworkParameters, accountIndex, viewing} =
+    await import(pathToFileURL(join(sdk, 'index.js')));
+  const config = ths.config();
+  const network = await defineNetwork({identity: config.instance, genesisHash: config.genesisHash,
+    ...encodeNetworkParameters({encoding:'regtest',Overwinter:1,Sapling:1,Blossom:1,Heartwood:1,Canopy:1,Nu5:1,Nu6:1,Nu6_1:1,Nu6_2:1,Nu6_3:1,Nu7:1})});
+  const ephemeral = await createWalletClient(endpoint, {network, storage: {kind:'memory'}});
+  let key;
+  try {
+    const {signer} = await ephemeral.accounts.import({mnemonic: Buffer.from('abandon '.repeat(23) + 'art'),
+      accountIndex: accountIndex(0), birthday:'fullScan'});
+    try {
+      const account = await signer.getAccount({network, selector:{kind:'derived', accountIndex:accountIndex(0)}});
+      key = await viewing.export({account, format:'ufvk', acknowledge:'discloses-viewing-authority'});
+    } finally { await signer.dispose(); }
+  } finally { await ephemeral.close(); }
+  const baseline = (args) => cli(args, {profile:'payer-full'});
+  await baseline(['restore','--full-scan','--endpoint',endpoint]);
+  await baseline(['sync']);
+  const payerHistory = (await baseline(['history'])).value.items;
+  const date = new Date(Math.min(...payerHistory.filter(x => x.blockTime).map(x => x.blockTime)) * 1000)
+    .toISOString().slice(0, 10);
+  const watched = args => cli(args, {profile:'watch-date', viewingKey:key});
+  await watched(['watch','--date',date,'--endpoint',endpoint]);
+  await watched(['sync']);
+  assert.equal((await watched(['address'])).value.address, payerAddress);
+  assert.equal((await watched(['balance'])).value.amounts.total, (await baseline(['balance'])).value.amounts.total);
+  assert.deepEqual(minedHistory((await watched(['history'])).value.items), minedHistory(payerHistory));
+  console.log('Passed funded watch-only date recovery against a full scan');
   console.log('Passed two-wallet send and receive, exact balances and fees, mined history, return payment and funded backup restore');
 }
 
