@@ -17,6 +17,9 @@ bundle=$(cd "$ZCASH_WALLET_TEST_BUNDLE" && pwd)
     echo "Incomplete wallet helper in $bundle. Extract the built wallet archive before running this test." >&2
     exit 1
 }
+if [ "$mode" = automated ]; then
+    ZCASH_WALLET_TEST_BUNDLE="$bundle" "$bundle/bin/node" --test "$root/tests/wallet_reports.mjs"
+fi
 bin_dir=$(cd "$(dirname "$cli")" && pwd)
 case "$(uname -s)/$(uname -m)" in
     Linux/x86_64|Linux/amd64) target=x86_64-unknown-linux-gnu; platform=linux/amd64

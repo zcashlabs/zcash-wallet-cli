@@ -186,6 +186,8 @@ alice resume "$SEND_ID"
 
 Bob should have 200,000 zatoshis. Alice's balance should have fallen by exactly 200,000 zatoshis plus the reviewed fee. Find one entry with the same txid and mined height in each history. The memo is visible in the sender's review; the history command returns transaction summaries. The receipt from `resume` should say `mined`.
 
+To check the terminal reports after the transfer, run `zcash-wallet-cli --wallet-dir "$BOB" balance` and `zcash-wallet-cli --wallet-dir "$ALICE" history`. Compare the received amount, transaction ID, mined height and outgoing fee with the payment you approved.
+
 **4. Spend the received funds.**
 
 ```bash

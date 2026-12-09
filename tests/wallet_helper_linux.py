@@ -44,6 +44,16 @@ class EncryptedWallet(unittest.TestCase):
         self.assertEqual(run.returncode == 0, not fails)
         return events[-1]["data"]
 
+    def test_unscanned_balance_and_empty_history(self):
+        self.request("watch", secret=PUBLIC_VIEWING_KEY)
+        balance = self.request("balance")
+        self.assertIsNone(balance["amounts"])
+        report = self.request("balanceReport")
+        self.assertIn("Spendable balance unavailable", report)
+        self.assertIn("Scan incomplete", report)
+        self.assertIn("no fully scanned block yet", report)
+        self.assertIn("No transactions recorded", self.request("historyReport"))
+
     def test_crashed_owner_releases_encrypted_database(self):
         account = self.request("restore", secret="abandon " * 23 + "art")
         original = self.request("probe")

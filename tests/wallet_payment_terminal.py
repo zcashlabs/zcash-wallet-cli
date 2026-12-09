@@ -8,6 +8,7 @@ from wallet_cli_linux import WalletCLI, confirm_disposable_backup
 
 request = json.load(sys.stdin)
 case = WalletCLI()
+case.presentation = request.get("presentation", "json")
 case.root = Path(os.environ["ZCASH_WALLET_TEST_PROFILES"])
 case.binary = Path(os.environ["ZCASH_WALLET_TEST_BINARY"]).resolve()
 password = request.get("password", "disposable regtest password")
