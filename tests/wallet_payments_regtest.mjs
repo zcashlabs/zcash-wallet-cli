@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { resolve, join, dirname, delimiter } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
+import { cp } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 
 const bundle = resolve(process.env.ZCASH_WALLET_TEST_BUNDLE);
@@ -31,6 +32,41 @@ function cli(args, options = {}) {
       try { done(JSON.parse(out)); } catch (error) { fail(error); }
     });
   });
+}
+
+// Start identical closed wallets at a saved block and compare at one fixed target.
+async function verifyInterruptedSync(ths, hooks) {
+  const profile = 'interrupted-sync';
+  const initial = (await cli(['balance'])).value.scan.fullyScannedHeight;
+  assert.ok(Number.isInteger(initial));
+  await cp(join(profiles, 'payer'), join(profiles, profile), {recursive: true});
+  await ths.produceBlock(50); // Multiple SDK batches, so there is a real intermediate checkpoint.
+  const reference = (await cli(['sync'])).value;
+  const {height, hash} = reference.target;
+  const args = ['sync', '--height', String(height), '--hash', hash];
+  hooks.paceRanges = true;
+  let screen;
+  try {
+    screen = (await cli(args, {profile, presentation: 'terminal', interruptAbove: initial})).value;
+  } finally { hooks.paceRanges = false; }
+  assert.ok(screen.includes('\r\x1b[2K'), 'interactive scan updates the same line');
+  assert.ok(!screen.includes('Sync complete'));
+  const durable = (await cli(['balance'], {profile})).value.scan.fullyScannedHeight;
+  assert.ok(durable > initial && durable < height, 'Ctrl+C retained a partial checkpoint');
+
+  const resumed = (await cli(args, {profile, presentation: 'redirected'})).value;
+  assert.ok(resumed.progress.includes('Resuming from saved block ' + durable + ' / ' + height));
+  assert.doesNotMatch(resumed.progress, /[\r\x1b]/);
+  assert.equal(resumed.stdout.trim(), 'Sync complete at block ' + height + ' (100%).');
+  const actual = (await cli(['balance'], {profile})).value;
+  assert.equal(actual.scan.fullyScannedHeight, reference.scan.fullyScannedHeight);
+  assert.deepEqual(actual.amounts, reference.balance.amounts);
+
+  const caughtUp = (await cli(['sync'], {profile, presentation: 'redirected'})).value;
+  assert.ok(caughtUp.progress.includes('Saved block ' + height + ' · Checking chain tip…'));
+  assert.doesNotMatch(caughtUp.progress, /target unknown|ETA unknown|Resuming/);
+  assert.equal(caughtUp.stdout, resumed.stdout);
+  console.log('Passed Ctrl+C sync recovery: resumed at block ' + durable + ', matched balance and target ' + height);
 }
 
 // Compare the actual CLI outputs on both sides of a mined transfer, including the reviewed fee.
@@ -150,7 +186,7 @@ async function relay(target) {
   const service = {}, handlers = {}, server = new grpc.Server();
   const wire = buffer => buffer;
   const stream = new Set(['GetSubtreeRoots', 'GetBlockRange', 'GetTaddressTransactions', 'GetMempoolStream']);
-  const hooks = { drop: '', attempts: [] };
+  const hooks = { drop: '', attempts: [], paceRanges: false };
   for (const method of ['GetLatestBlock', 'GetLightdInfo', 'GetTransaction', 'GetAddressUtxos', 'GetTaddressBalance',
     'GetTreeState', 'SendTransaction', ...stream]) {
     const path = '/cash.z.wallet.sdk.rpc.CompactTxStreamer/' + method;
@@ -159,9 +195,15 @@ async function relay(target) {
     handlers[method] = (call, reply) => {
       if (process.env.ZCASH_WALLET_TEST_TRACE) console.error(method);
       if (stream.has(method)) {
-        const response = destination.makeServerStreamRequest(path, wire, wire, call.request);
-        call.once('cancelled', () => response.cancel());
-        response.on('error', err => call.destroy(err)).pipe(call);
+        const forward = () => {
+          const response = destination.makeServerStreamRequest(path, wire, wire, call.request);
+          call.once('cancelled', () => response.cancel());
+          response.on('error', err => call.destroy(err)).pipe(call);
+        };
+        if (method === 'GetBlockRange' && hooks.paceRanges) {
+          const timer = setTimeout(forward, 1200);
+          call.once('cancelled', () => clearTimeout(timer));
+        } else forward();
         return;
       }
       let drop = '';
@@ -236,6 +278,7 @@ try {
       await ths.fundAddress(address, 5_000_000n, { idempotencyKey: 'fund-private-regtest' });
       await ths.produceBlock(5);
       await cli(['sync']);
+      await verifyInterruptedSync(ths, proxy.hooks);
       const amount = '0.002';
       const cancelled = await cli(['send', publicAddress, amount, '--yes'], {decision: ''});
       assert.equal(cancelled.value.payment.phase, 'abandoned');

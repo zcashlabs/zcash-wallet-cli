@@ -25,28 +25,36 @@ function emit(type: string, data: unknown) {
     typeof value === 'bigint' ? value.toString() : value) + '\n');
 }
 
-async function sync(wallet: WalletClient, input: Request) {
+async function sync(wallet: WalletClient, input: Request, birthday?: number) {
   const target = input.height !== undefined && input.hash !== undefined
     ? { height: input.height, hash: blockHash(input.hash) } : undefined;
-  // Reading local status reports the one finite scan without starting a second background scan.
-  let reporting: Promise<void> | undefined;
-  let lastHeight: number | null = null;
+  const initial = await wallet.getSyncStatus();
+  let height = initial.scan.fullyScannedHeight;
+  // The birthday is the first block to scan, not a completed checkpoint.
+  const start = height ?? (birthday === undefined ? null : Math.max(0, birthday - 1));
+  let targetHeight = target?.height ?? null;
+  const report = (initial: boolean) => emit('progress', { initial, start, height, target: targetHeight });
+  report(true);
+
+  // Observe the same finite sync; watchSync() would start a second, background scan.
+  // Heartbeats let the terminal withdraw an old ETA even during a slow status read.
+  let reading: Promise<void> | undefined;
   const timer = setInterval(() => {
-    if (reporting) return;
-    reporting = wallet.getSyncStatus().then(({ scan }) => {
-      if (scan.fullyScannedHeight !== lastHeight) {
-        lastHeight = scan.fullyScannedHeight;
-        emit('progress', { height: lastHeight });
-      }
-    }).catch(() => {}).finally(() => { reporting = undefined; });
+    report(false);
+    if (reading) return;
+    reading = wallet.getSyncStatus().then(status => {
+      height = status.scan.fullyScannedHeight;
+      targetHeight = status.target?.height ?? target?.height ?? null;
+      report(false);
+    }).catch(() => {}).finally(() => { reading = undefined; });
   }, 1000);
   try {
     const status = await wallet.sync(target ? { target } : {});
-    if (!status.targetReached) throw new Error('incomplete');
+    if (!status.targetReached || !status.target) throw new Error('incomplete');
     return { target: status.target, scan: status.scan };
   } finally {
     clearInterval(timer);
-    await reporting;
+    await reading;
   }
 }
 
@@ -90,7 +98,7 @@ async function execute(input: Request, network: Network | BuiltinNetwork, approv
     if (accounts.length !== 1) throw new Error('account');
     const accountId = accounts[0].id;
     switch (input.action) {
-      case 'sync': return await sync(wallet, input).then(async result => ({
+      case 'sync': return await sync(wallet, input, accounts[0].birthdayHeight).then(async result => ({
         ...result, balance: await wallet.getBalance({ accountId }),
       }));
       case 'address': {

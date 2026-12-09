@@ -29,7 +29,7 @@ class WalletCLI(unittest.TestCase):
         self.root = Path(temp.name)
         self.binary = Path(os.environ.get("ZCASH_WALLET_TEST_BINARY", "target/debug/zcash-wallet-cli")).resolve()
 
-    def run_wallet(self, name, args, answers, *, success=True, interrupt_review=False):
+    def run_wallet(self, name, args, answers, *, success=True, interrupt_review=False, interrupt_above=None):
         # A full operation journal can exceed a pipe's buffer before the child exits.
         output = tempfile.TemporaryFile(mode="w+")
         pid, terminal = pty.fork()
@@ -39,6 +39,7 @@ class WalletCLI(unittest.TestCase):
             os.execv(self.binary, [str(self.binary), *(["--json"] if self.presentation == "json" else []), "--wallet-dir",
                                    str(self.root / name), *args])
         buffer = b""
+        sent_interrupt = False
         deadline = time.monotonic() + 100
         try:
             while time.monotonic() < deadline:
@@ -53,6 +54,12 @@ class WalletCLI(unittest.TestCase):
                 if not data:
                     break
                 buffer += data
+                if interrupt_above is not None and not sent_interrupt:
+                    for height, target in re.findall(rb"Scanned block (\d+) / (\d+) ", buffer):
+                        if interrupt_above < int(height) < int(target):
+                            os.write(terminal, b"\x03")  # Actual Ctrl+C to the foreground process group.
+                            sent_interrupt = True
+                            break
                 if answers and answers[0][0].encode() in buffer:
                     _, answer = answers.pop(0)
                     if callable(answer):
@@ -77,6 +84,10 @@ class WalletCLI(unittest.TestCase):
         if interrupt_review:
             self.assertEqual(os.waitstatus_to_exitcode(status), -signal.SIGKILL)
             return None
+        if interrupt_above is not None:
+            self.assertTrue(sent_interrupt, "scan never reported a newer partial checkpoint")
+            self.assertIn(os.waitstatus_to_exitcode(status), (-signal.SIGINT, 128 + signal.SIGINT))
+            return buffer.decode().replace("\r\n", "\n")
         self.assertEqual(os.waitstatus_to_exitcode(status) == 0, success, stdout)
         if self.presentation == "redirected":
             return {"stdout": stdout, "progress": buffer.decode().replace("\r\n", "\n")}

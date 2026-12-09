@@ -6,7 +6,7 @@ pub use payment::{Payment, Recovery};
 use anyhow::{bail, ensure, Context, Result};
 use argon2::{Algorithm, Argon2, Params, Version};
 use bip39::{Language, Mnemonic};
-use bridge::{call, helper, Request, VERSION};
+use bridge::{call, exchange, height_updates, helper, Request, VERSION};
 use rand::{rngs::OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -94,6 +94,20 @@ impl std::fmt::Debug for Source<'_> {
     fn fmt(&self, fmt: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         fmt.write_str("Wallet account source (redacted)")
     }
+}
+
+/// A local checkpoint and the target of the current finite SDK scan.
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct SyncProgress {
+    /// First observation, read from the database before the SDK starts scanning.
+    #[serde(default)]
+    pub initial: bool,
+    /// Last saved height, or the block immediately before the account birthday.
+    pub start: Option<u32>,
+    /// Last fully scanned block. Higher, disjoint scanned ranges do not count.
+    pub height: Option<u32>,
+    /// Target captured by this sync, once known.
+    pub target: Option<u32>,
 }
 
 /// Operations available on an existing encrypted wallet.
@@ -459,7 +473,20 @@ impl Wallet {
         password: &str,
         progress: &mut dyn FnMut(u64),
     ) -> Result<Value> {
-        let unlocked = self.unlock(password, progress)?;
+        self.read_with_progress(op, password, &mut height_updates(progress))
+    }
+
+    /// Read wallet data with structured checkpoint updates during synchronization.
+    ///
+    /// # Errors
+    /// Returns unlock, helper, or scan failures. Completion requires reaching the SDK target.
+    pub fn read_with_progress(
+        &self,
+        op: Read<'_>,
+        password: &str,
+        progress: &mut dyn FnMut(SyncProgress),
+    ) -> Result<Value> {
+        let unlocked = self.unlock(password, &mut |_| {})?;
         let mut req = unlocked.request("");
         req.action = match op {
             Read::Address => "address",
@@ -484,7 +511,7 @@ impl Wallet {
                 "sync"
             }
         };
-        call(&unlocked.bundle, &req, progress)
+        exchange(&unlocked.bundle, &req, progress, None)
     }
 }
 
