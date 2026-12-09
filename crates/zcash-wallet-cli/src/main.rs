@@ -4,10 +4,11 @@ use clap::Parser;
 use serde_json::{json, Value};
 use std::io::{self, Write};
 mod receive;
+mod update;
 mod wallet;
 
 #[derive(Parser)]
-#[command(name = "zcash-wallet-cli", version = option_env!("ZCASH_WALLET_RELEASE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")), about = "Manage a local Zcash wallet")]
+#[command(name = "zcash-wallet-cli", version = option_env!("ZCASH_WALLET_RELEASE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")), about = "Manage a local Zcash wallet", after_help = "Run zcash-wallet-cli with no command in a private terminal to set up or reopen your wallet.")]
 struct Cli {
     /// Emit machine-readable JSON.
     #[arg(long, global = true)]
@@ -25,7 +26,7 @@ fn print_value(v: &Value, cli: &Cli) -> Result<()> {
         writeln!(output, "{v}")?;
         return Ok(());
     }
-    if cli.wallet.print_receive(v, &mut output)? {
+    if cli.wallet.print_command(v, &mut output)? {
         return Ok(());
     }
     if let Some(object) = v.as_object() {
@@ -61,7 +62,10 @@ fn main() {
             } else {
                 eprintln!("Error: {e:#}");
             }
-            std::process::exit(1);
+            let interrupted = e
+                .downcast_ref::<io::Error>()
+                .is_some_and(|error| error.kind() == io::ErrorKind::Interrupted);
+            std::process::exit(if interrupted { 130 } else { 1 });
         }
     }
 }

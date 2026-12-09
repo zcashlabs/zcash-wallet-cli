@@ -1,6 +1,23 @@
 //! Local, single-account wallet management for a private user directory.
+/// Directory of signed release pairs beside the public CLI executable.
+pub const RELEASES_DIR: &str = ".zcash-wallet-releases";
+
+/// Locate the installation directory for a bootstrap or paired executable.
+pub fn install_dir(executable: &std::path::Path) -> Option<&std::path::Path> {
+    let parent = executable.parent()?;
+    match parent.parent().filter(|ancestor| {
+        ancestor
+            .file_name()
+            .is_some_and(|name| name == RELEASES_DIR)
+    }) {
+        Some(releases) => releases.parent(),
+        None => Some(parent),
+    }
+}
+
 mod bridge;
 mod payment;
+mod tunnel;
 pub use payment::{Payment, Recovery};
 
 use anyhow::{bail, ensure, Context, Result};
@@ -151,6 +168,9 @@ fn key(passphrase: &str, salt: &[u8]) -> Result<Zeroizing<String>> {
 }
 
 fn validate_endpoint(endpoint: &str) -> Result<()> {
+    if tunnel::Destination::parse(endpoint)?.is_some() {
+        return Ok(());
+    }
     let url = Url::parse(endpoint)?;
     let local = matches!(url.host(), Some(Host::Ipv4(ip)) if ip.is_loopback())
         || matches!(url.host(), Some(Host::Ipv6(ip)) if ip.is_loopback());
@@ -162,7 +182,7 @@ fn validate_endpoint(endpoint: &str) -> Result<()> {
             && url.path() == "/"
             && url.query().is_none()
             && url.fragment().is_none(),
-        "Use a TLS lightwalletd endpoint or HTTP on a numeric loopback address"
+        "Use a TLS wallet server endpoint or HTTP on a numeric loopback address"
     );
     Ok(())
 }
@@ -185,7 +205,13 @@ fn backup(dir: &Path, phrase: &str, passphrase: &str) -> Result<()> {
 pub struct Wallet {
     root: PathBuf,
     _lock: File,
+    tunnel: std::sync::Mutex<Option<tunnel::Tunnel>>,
 }
+enum Access {
+    Local,
+    Online,
+}
+
 struct Unlocked {
     endpoint: String,
     db: PathBuf,
@@ -255,7 +281,40 @@ impl Wallet {
             .open(root.join("session.lock"))?;
         lock.try_lock()
             .context("Wallet is in use by another command")?;
-        Ok(Self { root, _lock: lock })
+        Ok(Self {
+            root,
+            _lock: lock,
+            tunnel: Default::default(),
+        })
+    }
+
+    /// Locate or install the matching, verified helper before asking for wallet details.
+    ///
+    /// # Errors
+    /// Returns an error if the required bundle cannot be installed or opened.
+    pub fn prepare_helper(&self) -> Result<()> {
+        helper(&self.root, VERSION).map(|_| ())
+    }
+
+    // Persist the chosen server, never the temporary local port used by OpenSSH.
+    fn transport(&self, route: &str) -> Result<String> {
+        let Some(destination) = tunnel::Destination::parse(route)? else {
+            validate_endpoint(route)?;
+            return Ok(route.to_owned());
+        };
+        let mut active = self
+            .tunnel
+            .lock()
+            .map_err(|_| anyhow::anyhow!("SSH session interrupted"))?;
+        if let Some(tunnel) = active.as_mut() {
+            if tunnel.route == route && tunnel.running()? {
+                return Ok(tunnel.endpoint.clone());
+            }
+        }
+        let tunnel = tunnel::Tunnel::open(route, destination)?;
+        let endpoint = tunnel.endpoint.clone();
+        *active = Some(tunnel);
+        Ok(endpoint)
     }
 
     /// Check whether a wallet is already installed.
@@ -310,7 +369,7 @@ impl Wallet {
     /// # Errors
     /// Returns an error for invalid dates and unavailable or incomplete node history.
     pub fn birthday_by_date(&self, endpoint: &str, date: &str) -> Result<Option<u32>> {
-        validate_endpoint(endpoint)?;
+        let endpoint = self.transport(endpoint)?;
         let bundle = helper(&self.root, VERSION)?;
         let request = serde_json::json!({"protocol":1,"action":"birthdayByDate","endpoint":endpoint,"date":date});
         let result = call(&bundle, &request, &mut |_| {})?;
@@ -330,7 +389,7 @@ impl Wallet {
     /// # Errors
     /// Returns installer, transport or network-identity errors.
     pub fn tip(&self, endpoint: &str) -> Result<u64> {
-        validate_endpoint(endpoint)?;
+        let endpoint = self.transport(endpoint)?;
         let bundle = helper(&self.root, VERSION)?;
         let request = serde_json::json!({ "protocol": 1, "action": "tip", "endpoint": endpoint });
         call(&bundle, &request, &mut |_| {})?["height"]
@@ -367,11 +426,12 @@ impl Wallet {
             backup(stage.path(), secret, password)?;
         }
         let db = stage.path().join("db-first");
+        let transport = self.transport(endpoint)?;
         let req = Request {
             protocol: 1,
             action,
             secret: Some(secret),
-            endpoint,
+            endpoint: &transport,
             db: &db,
             key: &derived,
             birthday,
@@ -395,7 +455,12 @@ impl Wallet {
         Ok(value)
     }
 
-    fn unlock(&self, password: &str, progress: &mut dyn FnMut(u64)) -> Result<Unlocked> {
+    fn unlock(
+        &self,
+        password: &str,
+        access: Access,
+        progress: &mut dyn FnMut(u64),
+    ) -> Result<Unlocked> {
         let profile_dir = self.root.join("profile");
         let meta = profile_dir.join("profile.json");
         let mut profile: Profile = serde_json::from_reader(
@@ -410,7 +475,15 @@ impl Wallet {
                     .all(|b| b.is_ascii_alphanumeric() || b == b'-'),
             "Unknown wallet storage format"
         );
-        validate_endpoint(&profile.endpoint)?;
+        // Address and balance are local database reads. An SSH wallet can open them
+        // offline; a non-routable port also prevents unintended network requests.
+        let transport = if matches!(access, Access::Local)
+            && tunnel::Destination::parse(&profile.endpoint)?.is_some()
+        {
+            "http://127.0.0.1:0".to_owned()
+        } else {
+            self.transport(&profile.endpoint)?
+        };
         let salt: [u8; 16] = hex::decode(&profile.salt)?
             .try_into()
             .map_err(|_| anyhow::anyhow!("Invalid wallet salt"))?;
@@ -452,7 +525,7 @@ impl Wallet {
             let probe = Request {
                 protocol: 1,
                 action: "probe",
-                endpoint: &profile.endpoint,
+                endpoint: &transport,
                 db: stage.path(),
                 key: &derived,
                 birthday: None,
@@ -476,7 +549,7 @@ impl Wallet {
             atomic_json(&meta, &profile)?;
         }
         Ok(Unlocked {
-            endpoint: profile.endpoint,
+            endpoint: transport,
             db,
             key: derived,
             bundle,
@@ -506,7 +579,15 @@ impl Wallet {
         password: &str,
         progress: &mut dyn FnMut(SyncProgress),
     ) -> Result<Value> {
-        let unlocked = self.unlock(password, &mut |_| {})?;
+        let unlocked = self.unlock(
+            password,
+            if matches!(op, Read::Sync(_)) {
+                Access::Online
+            } else {
+                Access::Local
+            },
+            &mut |_| {},
+        )?;
         let mut req = unlocked.request("");
         req.action = match op {
             Read::Address => "address",

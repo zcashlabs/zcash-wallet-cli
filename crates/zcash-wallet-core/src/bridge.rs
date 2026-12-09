@@ -35,6 +35,14 @@ pub(super) fn helper(root: &Path, version: &str) -> Result<PathBuf> {
             .context("Set ZCASH_WALLET_DEV_BUNDLE to the extracted development bundle")?;
         return verify_bundle(&fs::canonicalize(dir)?, version);
     }
+    let exe = std::env::current_exe()?;
+    let pairs = super::install_dir(&exe)
+        .context("Locate wallet installation")?
+        .join(super::RELEASES_DIR);
+    let paired = pairs.join(format!("v{version}")).join("helper");
+    if paired.exists() {
+        return verify_bundle(&paired, version);
+    }
     let dir = root.join("bundles");
     fs::create_dir_all(&dir)?;
     let bundle = dir.join(version);

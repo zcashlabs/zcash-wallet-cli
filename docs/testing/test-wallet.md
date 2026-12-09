@@ -51,7 +51,7 @@ docker exec zovereign grpcurl -plaintext 127.0.0.1:9067 \
 Look for `"vendor": "Ztreamer"` and `"chainName": "main"`. This command uses the **container's** port. For a second test instance, use that container and its internal port. For the wallet itself, use the port reachable **from the wallet computer**:
 
 - **Wallet on the node host:** In the wallet terminal, run `export WALLET_ENDPOINT=http://127.0.0.1:9067`, substituting the published host port if different.
-- **Node on another computer:** Open a second terminal on the wallet computer for the [SSH tunnel](../wallet.md#connect-to-a-node-on-another-computer). Back in the original wallet terminal, run `export WALLET_ENDPOINT=http://127.0.0.1:29069`, using the tunnel's local port. Keep the tunnel open through step 3.
+- **Node on another computer:** For the scripted probe, set `export WALLET_ENDPOINT=ssh://alice@my-node/9067`, substituting your SSH login and the wallet port on the server. The CLI opens the tunnel for each online command.
 
 ```sh
 "$ZCASH_WALLET_TEST_BINARY" --json --wallet-dir "$WALLET_QA/probe" probe "$WALLET_ENDPOINT"
@@ -68,20 +68,24 @@ ZCASH_WALLET_TEST_ENDPOINT="${WALLET_ENDPOINT:?Set and verify the endpoint in st
   python3 tests/wallet_cli_linux.py WalletCLI.test_new_account_and_recovery -v
 ```
 
-**Pass when** the named test shows `ok`, followed by `Ran 1 test` and `OK`. It creates a temporary unfunded wallet, syncs through your node, restores its encrypted backup, syncs again and compares the receiving addresses. The historical `_linux.py` filename also runs the native Mac CLI. If `init` reports `TRANSPORT_ERROR`, check that the tunnel is still open and repeat the step 2 probe in the same terminal. Keep the tunnel open if you also run the manual check below.
+**Pass when** the named test shows `ok`, followed by `Ran 1 test` and `OK`. It creates a temporary unfunded wallet, syncs through your node, restores its encrypted backup, syncs again and compares the receiving addresses. The historical `_linux.py` filename also runs the native Mac CLI. If `init` reports `TRANSPORT_ERROR`, verify the node and wallet port and repeat the step 2 probe.
 
-**Try the commands yourself.** While the connection is open, use a separate disposable profile for a manual run:
+**Test guided setup yourself.** Use a fresh disposable profile. On Linux with a local node choose **This computer**. On a Mac using a remote node choose **A server over SSH** and enter your server login. Either connection works on either platform.
 
 ```sh
 wallet() { "$ZCASH_WALLET_TEST_BINARY" --wallet-dir "$WALLET_QA/manual-wallet" "$@"; }
-wallet init --endpoint "$WALLET_ENDPOINT"
-wallet sync
-wallet address
-wallet balance
-wallet history
+wallet
 ```
 
-Back up the phrase privately when prompted. Expect a receiving address, a zero balance after sync, and empty history for this fresh wallet.
+Choose **Create a wallet**, confirm your backup, and check that the shielded address appears before the scan finishes. Close the terminal or exit the command, then use the same binary and wallet directory again:
+
+```sh
+wallet
+wallet receive
+wallet sync
+```
+
+Check that the address matches, the summary includes your scan and balance, and the node connection is remembered. If you open a new terminal, restore the variables and shell function above using the same paths. For a restore rehearsal, use a separate empty `--wallet-dir`, choose **Restore a wallet**, and enter the disposable wallet’s backup and approximate creation date. On mainnet, a full historical scan can take much longer. The automated Regtest in step 5 covers full-scan restoration, connection retry and interruption after wallet creation.
 
 ## 4. Check encrypted storage and installation
 
@@ -245,7 +249,7 @@ Choose a passphrase for the restored wallet. At the original backup passphrase p
 
 ## Additional wallet checks
 
-For an independent mainnet balance comparison, reopen the connection from step 2 and sync an independent wallet for a test account. Record its fully scanned mainnet height, display block hash and total zatoshis. Use that account's original birthday and supply its viewing key at the hidden prompt. The following test scans to that exact block, closes the helper, reads the balance from a fresh process, and checks both totals.
+For an independent mainnet balance comparison, sync an independent wallet for a test account. This optional script calls the SDK directly and needs an HTTP(S) URL. On the node host, use `http://127.0.0.1:9067`. For a server over SSH, run `ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:29069:127.0.0.1:9067 alice@my-node` in a second terminal, substitute the server login and wallet port, and set `WALLET_ENDPOINT=http://127.0.0.1:29069` in the test terminal. Record its fully scanned mainnet height, display block hash and total zatoshis. Use that account's original birthday and supply its viewing key at the hidden prompt. The following test scans to that exact block, closes the helper, reads the balance from a fresh process, and checks both totals.
 
 ```sh
 python3 tests/wallet_sync_acceptance.py --bundle "$ZCASH_WALLET_TEST_BUNDLE" \
@@ -266,8 +270,13 @@ To exercise a wallet database upgrade on either platform, build two test version
     ZCASH_WALLET_RELEASE_VERSION="$version" cargo build --locked --bin zcash-wallet-cli
     cp "$CARGO_TARGET_DIR/debug/zcash-wallet-cli" "$stage/wallet-cli-$version"
   done
-  ZCASH_WALLET_TEST_PREVIOUS="$stage/wallet-cli-0.0.1" \
-  ZCASH_WALLET_TEST_NEXT="$stage/wallet-cli-0.0.2" \
-    python3 tests/wallet_cli_linux.py WalletCLI.test_upgrade_reopens_private_copy -v
+  export ZCASH_WALLET_TEST_PREVIOUS="$stage/wallet-cli-0.0.1"
+  export ZCASH_WALLET_TEST_NEXT="$stage/wallet-cli-0.0.2"
+  python3 tests/test_wallet_update.py -v
+  python3 tests/wallet_cli_linux.py WalletCLI.test_upgrade_reopens_private_copy -v
 )
 ```
+
+The update fixture requires OpenSSL on the test host and uses two native CLI builds and a local test signing key. It checks discovery, activation and failed verification without touching your installed wallet. The release workflow also verifies the finished pair against the official release signature before publication.
+
+For a manual Regtest confirmation check, send a small payment from Alice to Bob. Mine one block, run `alice sync` and `bob sync`, then check both balances. Repeat one block at a time. Compare the pending receipt and change with `--json balance` at each height. When the count reaches three, compare the spendable amount with the SDK. A receipt can still show as pending until the next block. Mining more blocks alone does not increase the amount received.

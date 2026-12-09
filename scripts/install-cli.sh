@@ -50,13 +50,31 @@ configure_path() {
     printf 'Open a new terminal or SSH session to use the updated PATH.\n'
 }
 
+fetch_asset() {
+    asset_name=$1
+    expected=$(awk -v asset="$asset_name" 'NF == 2 && $2 == asset { hash=$1; count++ }
+        END { if (count != 1 || length(hash) != 64 || hash ~ /[^0-9a-f]/) exit 1; print hash }' "$tmp/SHA256SUMS") ||
+        fail "Missing or invalid signed checksum for $asset_name"
+    printf 'Release signature verified. Downloading %s.\n' "$asset_name"
+    download "$base/$asset_name" "$tmp/$asset_name"
+    check_digest "$tmp/$asset_name" "$expected"
+}
+
 main() {
+    search_pair=
+    if [ "${1:-}" = --search-pair ]; then search_pair=1; shift; fi
+    pair_dir=
     wallet_dir=
-    if [ "${1:-}" = --wallet ]; then
+    if [ "${1:-}" = --wallet ] || [ "${1:-}" = --pair ]; then
         [ "$#" = 3 ] || fail 'Expected --wallet VERSION EMPTY_DIRECTORY'
         wallet_dir=$3
         case "$wallet_dir" in /*) ;; *) fail 'Use an absolute staging directory' ;; esac
         [ -d "$wallet_dir" ] && [ -z "$(ls -A "$wallet_dir")" ] || fail 'Wallet staging directory must be empty'
+        if [ "$1" = --pair ]; then
+            pair_dir=$wallet_dir
+            wallet_dir=$pair_dir/helper
+            mkdir -m 700 "$wallet_dir"
+        fi
         set -- "$2"
     fi
     [ "$#" -le 1 ] || fail 'Usage: install-cli.sh [vMAJOR.MINOR.PATCH]'
@@ -87,6 +105,18 @@ main() {
     fi
     case "$version" in *[!v0-9.]*|'') fail 'Invalid release tag.' ;; esac
     printf '%s\n' "$version" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || fail 'Expected a stable release tag such as v0.2.0.'
+    if [ -n "$search_pair" ]; then
+        for asset in "zcash-wallet-cli-$version-$platform" "zcash-wallet-helper-$version-$platform.tar.gz"; do
+            status=$(curl --silent --show-error --head --location --proto '=https' --proto-redir '=https' \
+                --connect-timeout 5 --max-time 20 --output /dev/null --write-out '%{http_code}' "$repo/releases/download/$version/$asset")
+            case "$status" in
+                200) printf 'available\n' ;;
+                404) printf 'missing\n' ;;
+                *) fail "Could not check $asset (HTTP $status). Retry the release check." ;;
+            esac
+        done
+        return
+    fi
     umask 077
     tmp=$(mktemp -d "${TMPDIR:-/tmp}/zcash-wallet-cli.XXXXXXXX")
     stage=
@@ -114,12 +144,13 @@ main() {
         --certificate-identity "$repo/.github/workflows/release.yml@refs/heads/main" \
         --certificate-oidc-issuer https://token.actions.githubusercontent.com "$tmp/SHA256SUMS" ||
         fail 'Release signature verification failed.'
-    expected=$(awk -v asset="$asset" 'NF == 2 && $2 == asset { hash=$1; count++ }
-        END { if (count != 1 || length(hash) != 64 || hash ~ /[^0-9a-f]/) exit 1; print hash }' "$tmp/SHA256SUMS") ||
-        fail "Missing or invalid signed checksum for $asset"
-    printf 'Release signature verified. Downloading %s.\n' "$asset"
-    download "$base/$asset" "$tmp/$asset"
-    check_digest "$tmp/$asset" "$expected"
+    if [ -n "$pair_dir" ]; then
+        fetch_asset "zcash-wallet-cli-$version-$platform"
+        cp "$tmp/zcash-wallet-cli-$version-$platform" "$pair_dir/zcash-wallet-cli"
+        chmod 755 "$pair_dir/zcash-wallet-cli"
+        [ "$("$pair_dir/zcash-wallet-cli" --version)" = "zcash-wallet-cli ${version#v}" ] || fail 'CLI version differs from signed release tag'
+    fi
+    fetch_asset "$asset"
 
     if [ -n "$wallet_dir" ]; then
         LC_ALL=C tar -tzf "$tmp/$asset" > "$tmp/paths" || fail 'Cannot list wallet bundle'
@@ -130,6 +161,11 @@ main() {
              seen[$0]++ {exit 1}' "$tmp/paths" || fail 'Invalid wallet bundle path'
         tar --no-same-owner --no-same-permissions -xzf "$tmp/$asset" -C "$wallet_dir"
         [ "$(cat "$wallet_dir/VERSION")" = "$version" ] && [ -x "$wallet_dir/bin/node" ] && [ -f "$wallet_dir/dist/helper.js" ] || fail 'Incomplete wallet bundle'
+        if [ -n "$pair_dir" ]; then
+            [ -s "$wallet_dir/dist/service.js" ] && [ -s "$wallet_dir/dist/payment-helper.js" ] && [ -d "$wallet_dir/node_modules" ] || fail 'Incomplete wallet release helper'
+            runtime=$("$wallet_dir/bin/node" --version) || fail 'The signed helper runtime could not start on this host'
+            case "$runtime" in v[0-9]*.[0-9]*.[0-9]*) ;; *) fail 'Invalid bundled Node version' ;; esac
+        fi
         return
     fi
     mkdir -p "$bin_dir"

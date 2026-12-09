@@ -105,7 +105,7 @@ impl Wallet {
             !requires_signer || backup.is_file(),
             "Spending requires a phrase-backed wallet; this profile has no signing backup"
         );
-        let unlocked = self.unlock(password, &mut |_| {})?;
+        let unlocked = self.unlock(password, crate::Access::Online, &mut |_| {})?;
         let request = PaymentRequest {
             request: unlocked.request("payment"),
             payment,

@@ -1,3 +1,6 @@
+mod guided;
+mod private_input;
+use private_input::hidden;
 mod sync_progress;
 
 use anyhow::{ensure, Context, Result};
@@ -20,12 +23,12 @@ pub(super) struct Wallet {
     #[arg(long, global = true)]
     wallet_dir: Option<PathBuf>,
     #[command(subcommand)]
-    command: Action,
+    command: Option<Action>,
 }
 
 #[derive(Args)]
 struct Endpoint {
-    /// lightwalletd URL. Plaintext is allowed only on numeric loopback.
+    /// Wallet server URL. Plaintext is allowed only on numeric loopback.
     #[arg(long)]
     endpoint: Option<String>,
 }
@@ -47,6 +50,12 @@ struct Recovery {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Install the latest signed CLI and matching wallet helper.
+    Update {
+        /// Show the installed and available versions without installing them.
+        #[arg(long, visible_alias = "check")]
+        search: bool,
+    },
     /// Check mainnet access through the wallet SDK and return the server height.
     Probe { url: String },
     /// Save the server address for this profile (plaintext is allowed only on loopback).
@@ -172,12 +181,37 @@ impl Recovery {
 }
 
 impl Wallet {
-    pub(super) fn print_receive(
+    pub(super) fn print_command(
         &self,
         value: &Value,
         output: &mut std::io::StdoutLock<'_>,
     ) -> Result<bool> {
-        match &self.command {
+        let Some(action) = &self.command else {
+            return Ok(false);
+        };
+        match action {
+            Action::Update { .. } => {
+                writeln!(
+                    output,
+                    "{}",
+                    value["status"].as_str().context("Missing update status")?
+                )?;
+                if let Some(next) = value["next"].as_str() {
+                    writeln!(output, "{next}")?;
+                } else {
+                    for (label, installed, available) in [
+                        ("CLI", "installed_cli", "available_cli"),
+                        ("Wallet helper", "installed_helper", "available_helper"),
+                    ] {
+                        writeln!(
+                            output,
+                            "{label}: {} installed, {} available",
+                            value[installed].as_str().unwrap_or("none"),
+                            value[available].as_str().unwrap_or("none")
+                        )?;
+                    }
+                }
+            }
             Action::Receive { amount: Some(_) } => super::receive::print_request(
                 output,
                 value["uri"].as_str().context("Missing payment link")?,
@@ -193,12 +227,6 @@ impl Wallet {
         }
         Ok(true)
     }
-}
-
-fn hidden(prompt: &str) -> Result<Zeroizing<String>> {
-    Ok(Zeroizing::new(rpassword::prompt_password(prompt).context(
-        "Open a private interactive terminal for wallet input",
-    )?))
 }
 
 fn approve(review: &Value) -> Result<bool> {
@@ -227,7 +255,7 @@ fn approve(review: &Value) -> Result<bool> {
     Ok(line.trim_end() == "approve")
 }
 
-fn open(path: Option<&std::path::Path>) -> Result<zcash_wallet_core::Wallet> {
+fn wallet_root(path: Option<&std::path::Path>) -> Result<PathBuf> {
     let root = match path {
         Some(path) => path.to_owned(),
         None => {
@@ -241,7 +269,7 @@ fn open(path: Option<&std::path::Path>) -> Result<zcash_wallet_core::Wallet> {
             base.join("zovereign/wallet")
         }
     };
-    zcash_wallet_core::Wallet::open(&root)
+    Ok(root)
 }
 
 impl Endpoint {
@@ -256,14 +284,31 @@ impl Endpoint {
 }
 
 pub(super) fn run(cli: &super::Cli) -> Result<Value> {
-    let command = &cli.wallet;
-    let wallet = open(command.wallet_dir.as_deref())?;
-    if let Action::Probe { url } = &command.command {
+    let Some(action) = &cli.wallet.command else {
+        ensure!(!cli.json && std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
+                && std::io::stderr().is_terminal(),
+            "Choose a wallet command. Run zcash-wallet-cli --help, or run zcash-wallet-cli in a private terminal for guided setup");
+        let root = wallet_root(cli.wallet.wallet_dir.as_deref())?;
+        return guided::run(&zcash_wallet_core::Wallet::open(&root)?, cli);
+    };
+    let root = wallet_root(cli.wallet.wallet_dir.as_deref())?;
+    if let Action::Update { search } = action {
+        return super::update::run(
+            &root,
+            if *search {
+                super::update::Mode::Search
+            } else {
+                super::update::Mode::Install
+            },
+        );
+    }
+    let wallet = zcash_wallet_core::Wallet::open(&root)?;
+    if let Action::Probe { url } = action {
         return Ok(
             serde_json::json!({"endpoint": url, "height": wallet.tip(url)?, "chain": "main"}),
         );
     }
-    if let Action::Endpoint { url } = &command.command {
+    if let Action::Endpoint { url } = action {
         let saved = wallet.saved_endpoint()?;
         if saved.as_ref() != Some(url) {
             if saved.is_some() && !cli.yes {
@@ -286,7 +331,7 @@ pub(super) fn run(cli: &super::Cli) -> Result<Value> {
         return Ok(serde_json::json!({"endpoint": url, "saved": true}));
     }
     let creating = matches!(
-        command.command,
+        action,
         Action::Init(_) | Action::Restore { .. } | Action::Watch(_)
     );
     if creating {
@@ -297,61 +342,34 @@ pub(super) fn run(cli: &super::Cli) -> Result<Value> {
             "No wallet here. Use init, restore or watch first"
         );
     }
-    if let Action::Init(options) = &command.command {
+    if let Action::Init(options) = action {
         eprintln!(
             "Connected to mainnet at block {}",
             wallet.tip(&options.resolve(&wallet)?)?
         );
     }
-    let birthday = match &command.command {
+    let birthday = match action {
         Action::Restore { options, .. } | Action::Watch(options) => options.start(&wallet, cli)?,
         _ => None,
     };
-    let password = hidden("Wallet encryption passphrase: ")?;
-    ensure!(!password.is_empty(), "Enter a nonempty wallet passphrase");
-    if creating {
-        ensure!(
-            password.as_str() == hidden("Confirm wallet encryption passphrase: ")?.as_str(),
-            "Passphrases differ"
-        );
-    }
+    let password = if creating {
+        new_password()?
+    } else {
+        password()?
+    };
     let mut progress = |height| eprintln!("Scanned through block {height}");
-    match &command.command {
-        Action::Probe { .. } | Action::Endpoint { .. } => unreachable!("handled before unlocking"),
-        Action::Init(options) => {
-            let phrase = new_phrase()?;
-            let mut tty = OpenOptions::new().write(true).open("/dev/tty")?;
-            writeln!(
-                tty,
-                "Write down these 24 recovery words privately and in order:\n{}",
-                phrase.as_str()
-            )?;
-            let confirmation = hidden("Re-enter all 24 words to confirm your backup: ")?;
-            ensure!(
-                recovery_phrase(&confirmation)?.as_str() == phrase.as_str(),
-                "Backup confirmation differs"
-            );
-            wallet.create(
-                Source::New(&phrase),
-                &options.resolve(&wallet)?,
-                None,
-                &password,
-                &mut progress,
-            )
+    match action {
+        Action::Update { .. } | Action::Probe { .. } | Action::Endpoint { .. } => {
+            unreachable!("handled before unlocking")
         }
-        Action::Restore { options, backup } => {
-            let phrase = match backup {
-                Some(path) => read_backup(path, &hidden("Original backup passphrase: ")?)?,
-                None => recovery_phrase(&hidden("English recovery phrase: ")?)?,
-            };
-            wallet.create(
-                Source::Restore(&phrase),
-                &options.node.resolve(&wallet)?,
-                birthday,
-                &password,
-                &mut progress,
-            )
-        }
+        Action::Init(options) => create_new(&wallet, &options.resolve(&wallet)?, &password),
+        Action::Restore { options, backup } => restore(
+            &wallet,
+            &options.node.resolve(&wallet)?,
+            birthday,
+            backup.as_deref(),
+            &password,
+        ),
         Action::Watch(options) => {
             let view = hidden("Unified full viewing key: ")?;
             wallet.create(
@@ -363,27 +381,12 @@ pub(super) fn run(cli: &super::Cli) -> Result<Value> {
             )
         }
         Action::Sync { height, hash } => {
-            let mut display = sync_progress::Display::new();
-            let result = wallet.read_with_progress(
-                Read::Sync(height.zip(hash.as_deref())),
-                &password,
-                &mut |sample| {
-                    if !cli.json {
-                        display.update(sample);
-                    }
-                },
-            );
-            display.finish();
-            let value = result?;
+            let result = synchronize(&wallet, height.zip(hash.as_deref()), &password, cli)?;
             if cli.json {
-                return Ok(value);
+                Ok(result)
+            } else {
+                sync_complete(&result)
             }
-            let height = value["target"]["height"]
-                .as_u64()
-                .context("Missing sync target height")?;
-            Ok(Value::String(format!(
-                "Sync complete at block {height} (100%)."
-            )))
         }
         Action::Address { transparent } => wallet.read(
             if *transparent {
@@ -468,4 +471,86 @@ pub(super) fn run(cli: &super::Cli) -> Result<Value> {
             &mut progress,
         ),
     }
+}
+
+fn password() -> Result<Zeroizing<String>> {
+    let password = hidden("Wallet encryption passphrase: ")?;
+    ensure!(!password.is_empty(), "Enter a nonempty wallet passphrase");
+    Ok(password)
+}
+
+fn new_password() -> Result<Zeroizing<String>> {
+    let password = password()?;
+    ensure!(
+        password.as_str() == hidden("Confirm wallet encryption passphrase: ")?.as_str(),
+        "Passphrases differ"
+    );
+    Ok(password)
+}
+
+fn create_new(wallet: &zcash_wallet_core::Wallet, endpoint: &str, password: &str) -> Result<Value> {
+    let phrase = new_phrase()?;
+    let mut tty = OpenOptions::new().write(true).open("/dev/tty")?;
+    writeln!(
+        tty,
+        "Write down these 24 recovery words privately and in order:\n{}",
+        phrase.as_str()
+    )?;
+    let confirmation = hidden("Re-enter all 24 words to confirm your backup: ")?;
+    ensure!(
+        recovery_phrase(&confirmation)?.as_str() == phrase.as_str(),
+        "Backup confirmation differs"
+    );
+    wallet.create(
+        Source::New(&phrase),
+        endpoint,
+        None,
+        password,
+        &mut |height| eprintln!("Scanned through block {height}"),
+    )
+}
+
+fn restore(
+    wallet: &zcash_wallet_core::Wallet,
+    endpoint: &str,
+    birthday: Option<u32>,
+    backup: Option<&std::path::Path>,
+    password: &str,
+) -> Result<Value> {
+    let phrase = match backup {
+        Some(path) => read_backup(path, &hidden("Original backup passphrase: ")?)?,
+        None => recovery_phrase(&hidden("English recovery phrase: ")?)?,
+    };
+    wallet.create(
+        Source::Restore(&phrase),
+        endpoint,
+        birthday,
+        password,
+        &mut |height| eprintln!("Scanned through block {height}"),
+    )
+}
+
+fn synchronize(
+    wallet: &zcash_wallet_core::Wallet,
+    target: Option<(u32, &str)>,
+    password: &str,
+    cli: &crate::Cli,
+) -> Result<Value> {
+    let mut display = sync_progress::Display::new();
+    let result = wallet.read_with_progress(Read::Sync(target), password, &mut |sample| {
+        if !cli.json {
+            display.update(sample);
+        }
+    });
+    display.finish();
+    result
+}
+
+fn sync_complete(value: &Value) -> Result<Value> {
+    let height = value["target"]["height"]
+        .as_u64()
+        .context("Missing sync target height")?;
+    Ok(Value::String(format!(
+        "Sync complete at block {height} (100%)."
+    )))
 }
