@@ -305,6 +305,26 @@ impl Wallet {
         Ok(())
     }
 
+    /// Resolve a UTC wallet creation date against the selected network's block timestamps.
+    ///
+    /// # Errors
+    /// Returns an error for invalid dates and unavailable or incomplete node history.
+    pub fn birthday_by_date(&self, endpoint: &str, date: &str) -> Result<Option<u32>> {
+        validate_endpoint(endpoint)?;
+        let bundle = helper(&self.root, VERSION)?;
+        let request = serde_json::json!({"protocol":1,"action":"birthdayByDate","endpoint":endpoint,"date":date});
+        let result = call(&bundle, &request, &mut |_| {})?;
+        match result["reason"].as_str() {
+            Some("before available history") => Ok(None),
+            Some("future date") => bail!("Wallet creation date is in the future"),
+            Some("invalid date") => bail!("Enter a valid date in YYYY-MM-DD format"),
+            _ => Ok(Some(
+                serde_json::from_value(result["height"].clone())
+                    .context("Missing birthday height")?,
+            )),
+        }
+    }
+
     /// Verify the configured node and capture its mainnet height before showing new recovery words.
     ///
     /// # Errors

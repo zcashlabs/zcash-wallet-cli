@@ -15,10 +15,12 @@ password = request.get("password", "disposable regtest password")
 answers = [("Wallet encryption passphrase: ", password)]
 reviews = []
 args = request["args"]
-if args[0] in ("init", "restore"):
+if args[0] in ("init", "restore", "watch"):
     answers.append(("Confirm wallet encryption passphrase: ", password))
     if args[0] == "init":
         answers.append(("confirm your backup: ", confirm_disposable_backup))
+    elif args[0] == "watch":
+        answers.append(("Unified full viewing key: ", request["viewingKey"]))
     elif "--backup" in args:
         answers.append(("Original backup passphrase: ", request.get("backupPassword", "disposable regtest password")))
     else:

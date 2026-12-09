@@ -183,6 +183,23 @@ class WalletCLI(unittest.TestCase):
         read("copy", "sync")
         self.assertEqual(read("copy", "address"), address)
 
+    def test_recovery_date_options(self):
+        offline = ["--endpoint", "http://127.0.0.1:1"]
+        for command in ("restore", "watch"):
+            for date, message in (("2024-02-30", "valid date"), ("9999-12-31", "future")):
+                error = self.run_wallet("unused", [command, *offline, "--date", date], [], success=False)
+                self.assertIn(message, error["error"])
+                self.assertIn("--full-scan", error["error"])
+            error = self.run_wallet("unused", [command, *offline, "--date", "2020-01-01"], [], success=False)
+            self.assertIn("endpoint", error["error"])
+            self.assertIn("--full-scan", error["error"])
+        self.presentation = "text"
+        password = "Disposable date prompt passphrase"
+        self.run_wallet("unknown-date", ["restore", *offline], [
+            ("Roughly when did you create this wallet?", ""), ("Wallet encryption passphrase: ", password),
+            ("Confirm wallet encryption passphrase: ", password), ("English recovery phrase: ", "abandon " * 23 + "art")])
+        self.assertTrue((self.root / "unknown-date/profile/profile.json").is_file())
+
     def test_encrypted_backup_restore_and_reopen(self):
         pwd = "Disposable testing passphrase"
         phrase = "abandon " * 23 + "art"

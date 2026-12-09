@@ -32,3 +32,39 @@ test('receipts distinguish failed or unknown submission, mining, and chain remov
   assert.match(history([], {state: 'mined', inclusion: {height: 90}}), /Mined at block 90/);
   assert.match(history([], {state: 'offMainChain'}), /Removed from the main chain/);
 });
+
+const {birthdayByDate, blockTime} = await import(pathToFileURL(join(bundle, 'dist/birthday.js')));
+
+test('date lookup validates UTC calendar dates and picks a conservative network-specific block', async () => {
+  const day = 86400, base = Date.parse('2026-01-01T00:00:00Z') / 1000;
+  // Encode a TreeState with a hash and a uint32 timestamp, just as the node would.
+  function tree(height) {
+    const bytes = [26, 1, 97, 32];
+    let value = base + height * day;
+    while (value >= 128) { bytes.push((value & 127) | 128); value = Math.floor(value / 128); }
+    return {point:{height}, encoded: Uint8Array.from([...bytes, value])};
+  }
+  const light = {network:{identity:'regtest'}, getTip: async () => ({height:50}), getTreeState: async ({height}) => tree(height)};
+  const now = (base + 100 * day) * 1000;
+  assert.deepEqual(await birthdayByDate(light, '2026-01-20', now), {height:11});
+  assert.deepEqual(await birthdayByDate(light, '2025-12-31', now), {reason:'before available history'});
+  const mainnet = {...light, network:{identity:'zcash-mainnet'}, getTip:async () => ({height:419_210}),
+    getTreeState:async ({height}) => {
+      assert.ok(height >= 419_200);
+      return {...tree(40), point:{height}};
+    }};
+  assert.deepEqual(await birthdayByDate(mainnet,'2026-01-20',now), {reason:'before available history'});
+  assert.deepEqual(await birthdayByDate({}, '2026-02-30', now), {reason:'invalid date'});
+  assert.deepEqual(await birthdayByDate({}, '2027-01-01', now), {reason:'future date'});
+  await assert.rejects(birthdayByDate({...light, getTreeState: async () => tree(900)}, '2026-01-20', now));
+});
+
+test('date lookup can read a matching compact block when a server omits the tree timestamp', async () => {
+  const point = {height:500, hash:'a'.repeat(64)};
+  const light = {getTreeState: async () => ({point, encoded:new Uint8Array()}),
+    async *streamCompactBlocks() { yield {point, encoded:Uint8Array.from([40, 120])}; }};
+  assert.equal(await blockTime(light, 500), 120);
+  await assert.rejects(blockTime({...light, async *streamCompactBlocks() {
+    yield {point:{...point,hash:'b'.repeat(64)},encoded:Uint8Array.from([40,120])};
+  }}, 500), /changed/);
+});

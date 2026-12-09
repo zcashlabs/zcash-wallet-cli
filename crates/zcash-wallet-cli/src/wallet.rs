@@ -6,7 +6,7 @@ use serde_json::Value;
 use std::{
     env,
     fs::OpenOptions,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, IsTerminal, Write},
     path::PathBuf,
 };
 use zcash_wallet_core::{
@@ -35,12 +35,11 @@ struct Recovery {
     #[command(flatten)]
     node: Endpoint,
     /// Start at or before the first transaction belonging to the account.
-    #[arg(
-        long,
-        conflicts_with = "full_scan",
-        required_unless_present = "full_scan"
-    )]
+    #[arg(long, conflicts_with_all = ["full_scan", "date"])]
     birthday: Option<u32>,
+    /// Approximate UTC creation date (YYYY-MM-DD).
+    #[arg(long, conflicts_with = "full_scan")]
+    date: Option<String>,
     /// Recover all supported shielded history.
     #[arg(long)]
     full_scan: bool,
@@ -116,6 +115,60 @@ enum Action {
     Balance,
     /// Show locally recorded wallet transactions.
     History,
+}
+
+impl Recovery {
+    fn start(&self, wallet: &zcash_wallet_core::Wallet, cli: &super::Cli) -> Result<Option<u32>> {
+        if self.birthday.is_some() || self.full_scan {
+            return Ok(self.birthday);
+        }
+        let interactive = !cli.json && std::io::stdin().is_terminal();
+        let date = match &self.date {
+            Some(date) => date.clone(),
+            None => {
+                ensure!(
+                    interactive,
+                    "Choose --date YYYY-MM-DD, --birthday HEIGHT or --full-scan"
+                );
+                eprint!("Roughly when did you create this wallet? Enter YYYY-MM-DD or press Enter for a full scan if you don't know: ");
+                std::io::stderr().flush()?;
+                let mut line = String::new();
+                ensure!(
+                    std::io::stdin().read_line(&mut line)? > 0,
+                    "Recovery cancelled"
+                );
+                let date = line.trim();
+                if date.is_empty() || date.eq_ignore_ascii_case("I don't know") {
+                    return Ok(None);
+                }
+                date.to_owned()
+            }
+        };
+        match wallet.birthday_by_date(&self.node.resolve(wallet)?, &date) {
+            Ok(Some(height)) => {
+                eprintln!("Creation date {date} UTC. Starting at block {height} with a one-week safety margin. A date too late can miss earlier funds.");
+                Ok(Some(height))
+            }
+            Ok(None) => {
+                eprintln!("Creation date {date} precedes the available scan range with the safety margin. Using a full scan.");
+                Ok(None)
+            }
+            Err(error) if interactive => {
+                eprint!("{error:#}. Start a full scan instead? [y/N] ");
+                std::io::stderr().flush()?;
+                let mut answer = String::new();
+                std::io::stdin().read_line(&mut answer)?;
+                ensure!(
+                    answer.trim().eq_ignore_ascii_case("y"),
+                    "Recovery cancelled"
+                );
+                Ok(None)
+            }
+            Err(error) => Err(error.context(
+                "Could not resolve creation date. Check the date and endpoint or use --full-scan",
+            )),
+        }
+    }
 }
 
 impl Wallet {
@@ -250,6 +303,10 @@ pub(super) fn run(cli: &super::Cli) -> Result<Value> {
             wallet.tip(&options.resolve(&wallet)?)?
         );
     }
+    let birthday = match &command.command {
+        Action::Restore { options, .. } | Action::Watch(options) => options.start(&wallet, cli)?,
+        _ => None,
+    };
     let password = hidden("Wallet encryption passphrase: ")?;
     ensure!(!password.is_empty(), "Enter a nonempty wallet passphrase");
     if creating {
@@ -290,7 +347,7 @@ pub(super) fn run(cli: &super::Cli) -> Result<Value> {
             wallet.create(
                 Source::Restore(&phrase),
                 &options.node.resolve(&wallet)?,
-                options.birthday,
+                birthday,
                 &password,
                 &mut progress,
             )
@@ -300,7 +357,7 @@ pub(super) fn run(cli: &super::Cli) -> Result<Value> {
             wallet.create(
                 Source::View(&view),
                 &options.node.resolve(&wallet)?,
-                options.birthday,
+                birthday,
                 &password,
                 &mut progress,
             )
