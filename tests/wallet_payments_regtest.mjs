@@ -301,6 +301,13 @@ try {
     const proxy = await relay(config.lightwalletd);
     try {
       await ths.produceBlock(3);
+      const guided = fileURLToPath(new URL('./wallet_cli_linux.py', import.meta.url));
+      await new Promise((ok, fail) => {
+        const child = spawn('python3', [guided, 'WalletCLI.test_guided_first_run', '-v'], {
+          stdio: 'inherit', env: {...process.env, ZCASH_WALLET_DEV_BUNDLE: testBundle, ZCASH_WALLET_GUIDED_REGTEST: proxy.endpoint}});
+        child.on('error', fail);
+        child.on('close', code => code === 0 ? ok() : fail(Error('Guided wallet setup failed')));
+      });
       const birthday = await ths.rpc('getblockcount');
       await cli(['restore', '--birthday', String(birthday), '--endpoint', proxy.endpoint]);
       await cli(['sync']);
