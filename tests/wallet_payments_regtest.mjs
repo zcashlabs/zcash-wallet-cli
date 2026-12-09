@@ -96,7 +96,23 @@ async function transfer(ths, sender, receiver, amount, memo) {
   assert.ok(pendingRow > 0, 'submitted transaction appears in history');
   assert.doesNotMatch(pending.split('\n')[pendingRow - 1], /Mined at block/);
 
-  await ths.produceBlock(5);
+  for (let depth = 1; depth <= 4; depth++) {
+    await ths.produceBlock(1);
+    for (const who of [sender, receiver]) {
+      const sdk = (await call(who, ['sync'])).value.balance.amounts.ironwood;
+      const report = (await call(who, ['balance'], {presentation: 'text'})).value;
+      assert.ok(report.startsWith('Spendable now: ' + formatZec(BigInt(sdk.spendable)) + ' ZEC\n'));
+      if (depth >= 3 && BigInt(sdk.pendingSpendability) > 0n)
+        assert.match(report, /still pending in the wallet/);
+      if (who === receiver && depth === 4) assert.equal(BigInt(sdk.spendable), receiverBefore + parseZec(amount));
+      const label = who === sender ? 'Change' : 'Receipt';
+      if (depth < 3) {
+        assert.ok(report.includes(label + ' ') && report.includes(depth + '/3 confirmations · ' +
+          (3 - depth) + ' remaining'), label + ' at depth ' + depth + ': ' + report);
+      } else assert.doesNotMatch(report, /[12]\/3 confirmations/);
+    }
+  }
+  await ths.produceBlock(1);
   await call(sender, ['sync']);
   await call(receiver, ['sync']);
   const receipt = (await call(sender, ['resume', review.operationId])).value.payment;
@@ -350,7 +366,14 @@ try {
       assert.equal(retry.value.payment.steps[0].txid, txid);
       assert.equal(proxy.hooks.attempts.length, 3);
       assert.equal(proxy.hooks.attempts[1], proxy.hooks.attempts[2]);
-      await ths.produceBlock(5);
+      for (let depth = 1; depth <= 4; depth++) {
+        await ths.produceBlock(1);
+        await cli(['sync']);
+        const report = (await cli(['balance'], {presentation: 'text'})).value;
+        if (depth < 3) assert.match(report, new RegExp('Shielded funds .* ' + depth + '/3 confirmations'));
+        else assert.doesNotMatch(report, /[12]\/3 confirmations/);
+      }
+      await ths.produceBlock(1);
       await cli(['sync']);
       assert.equal((await cli(['balance'])).value.amounts.transparent.regular.total, '0');
       const shieldHistory = (await cli(['history'], {presentation: 'text'})).value.split('\n');
