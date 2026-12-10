@@ -9,6 +9,31 @@ const { balanceReport, historyReport } = await import(pathToFileURL(join(bundle,
 const scan = {fullyScannedHeight: 91, maxScannedHeight: 99, tipHeight: 100, scanComplete: false};
 const zero = {spendable: 0n, pendingSpendability: 0n, changePendingConfirmation: 0n};
 
+const {pendingDetails} = await import(pathToFileURL(join(bundle, 'dist/spendability.js')));
+const {mkdtemp, writeFile, rm} = await import('node:fs/promises');
+const {tmpdir} = await import('node:os');
+
+test('confirmation countdown follows current depth, excludes partial scans and uses recent timing only', async () => {
+  const db = await mkdtemp(join(tmpdir(), 'wallet-confirmation-'));
+  try {
+    const amounts = {ironwood:{...zero, pendingSpendability:200000n},
+      transparent:{regular:zero, coinbase:zero}};
+    const state = {accountId:'wallet', amounts, scan:{fullyScannedHeight:100,tipHeight:100,scanComplete:true}};
+    const note = {pool:'ironwood', value:200000n, txid:'fixture', outputIndex:0, minedHeight:100};
+    const wallet = {listNotes:async () => ({items:[note]}),getTransaction:async () => ({accounts:[],outputs:[]})};
+    await writeFile(join(db, 'block-interval.json'), JSON.stringify({height:100, seconds:75, end:Date.now()/1000}));
+    assert.match((await pendingDetails(wallet,state,db,true)).join(), /1\/3 confirmations · 2 remaining \(about 3 min\)/);
+    note.minedHeight = 99;
+    assert.match((await pendingDetails(wallet,state,db,false)).join(), /2\/3 confirmations · 1 remaining$/);
+    note.minedHeight = 98;
+    assert.match((await pendingDetails(wallet,state,db,true)).join(), /3-confirmation minimum is met/);
+    note.minedHeight = null;
+    assert.match((await pendingDetails(wallet,state,db,true)).join(), /awaits mining/);
+    state.scan.scanComplete = false;
+    assert.match((await pendingDetails({},state,db,true)).join(), /Sync the wallet/);
+  } finally { await rm(db,{force:true,recursive:true}); }
+});
+
 test('partial balance describes the last fully scanned block and counts only sendable funds', () => {
   const amounts = {
     ironwood: {...zero, spendable: 1n, changePendingConfirmation: 4200n, pendingSpendability: 11n},

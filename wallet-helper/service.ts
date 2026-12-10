@@ -1,6 +1,7 @@
+import { pendingDetails, recordBlockInterval } from './spendability.js';
 import { accountIndex, blockHash, formatZec, diversifierIndex, createLightClient, createWalletClient, isZcashError, resolveBirthday } from '@zcashlabs/zcash.js';
 import type { BuiltinNetwork, Network, WalletClient } from '@zcashlabs/zcash.js';
-import { listPayments, payment, paymentAmount, PaymentError, shieldPolicy } from './payments.js';
+import { listPayments, payment, paymentAmount, PaymentError, confirmations, shieldPolicy } from './payments.js';
 import type { Approve, PaymentAction } from './payments.js';
 import { balanceReport, historyReport } from './reports.js';
 import { birthdayByDate } from './birthday.js';
@@ -80,7 +81,7 @@ async function execute(input: Request, network: Network | BuiltinNetwork, approv
   const encryptionKey = Buffer.from(input.key, 'hex');
   input.key = '';
   const wallet = await createWalletClient(input.endpoint, {
-    network,
+    network, confirmations,
     ...(input.action === 'payment' && input.payment?.kind === 'shield' ? {transactionPolicy: shieldPolicy} : {}),
     storage: { kind: 'node-filesystem', path: input.db, encryptionKey },
   }).finally(() => encryptionKey.fill(0));
@@ -109,9 +110,15 @@ async function execute(input: Request, network: Network | BuiltinNetwork, approv
     if (accounts.length !== 1) throw new Error('account');
     const accountId = accounts[0].id;
     switch (input.action) {
-      case 'sync': return await sync(wallet, input, accounts[0].birthdayHeight).then(async result => ({
-        ...result, balance: await wallet.getBalance({ accountId }),
-      }));
+      case 'sync': {
+        const result = await sync(wallet, input, accounts[0].birthdayHeight);
+        const balance = await wallet.getBalance({ accountId });
+        if (network === 'mainnet') {
+          // Timing queries are independent of the user's funds and never block a completed scan on failure.
+          await recordBlockInterval(input.db, input.endpoint, result.target.height).catch(() => {});
+        }
+        return { ...result, balance };
+      }
       case 'address': {
         const amount = input.amount === undefined ? undefined : formatZec(paymentAmount(input.amount));
         const request = { format: 'unified', transparent: 'omit', sapling: 'omit', ironwood: 'require' } as const;
@@ -133,7 +140,11 @@ async function execute(input: Request, network: Network | BuiltinNetwork, approv
         if (!approve || !input.payment) throw new Error('protocol');
         return await payment(wallet, accounts[0], input.payment, approve);
       case 'balance': return await wallet.getBalance({ accountId });
-      case 'balanceReport': return balanceReport(await wallet.getBalance({ accountId }));
+      case 'balanceReport': {
+        const balance = await wallet.getBalance({ accountId });
+        const details = await pendingDetails(wallet, balance, input.db, network === 'mainnet');
+        return [balanceReport(balance), ...details].join('\n');
+      }
       case 'history':
       case 'historyReport': {
         const items = [];
