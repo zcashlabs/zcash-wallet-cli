@@ -1,7 +1,9 @@
+mod approval;
 mod guided;
 mod private_input;
-use private_input::hidden;
 mod sync_progress;
+
+use private_input::hidden;
 
 use anyhow::{ensure, Context, Result};
 use clap::{Args, Subcommand};
@@ -235,16 +237,7 @@ fn approve(review: &Value) -> Result<bool> {
         .write(true)
         .open("/dev/tty")
         .context("A private terminal is required for payment approval")?;
-    // JSON escapes terminal control characters. Escape non-ASCII too (including bidi text in memos).
-    let mut display = String::new();
-    for character in serde_json::to_string_pretty(review)?.chars() {
-        if character.is_ascii() && character != '\x7f' {
-            display.push(character);
-        } else {
-            display.extend(character.escape_unicode());
-        }
-    }
-    writeln!(tty, "{display}")?;
+    writeln!(tty, "{}", approval::render(review)?)?;
     write!(
         tty,
         "Type approve to authorize this exact action, or press Enter to cancel: "

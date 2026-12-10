@@ -69,6 +69,23 @@ async function verifyInterruptedSync(ths, hooks) {
   console.log('Passed Ctrl+C sync recovery: resumed at block ' + durable + ', matched balance and target ' + height);
 }
 
+// Read exactly what a user saw on the private terminal before signing.
+function checkSendReview(screen, recipient, amount, privacy, memo) {
+  const lines = screen.split('\n');
+  assert.equal(lines[0], 'Review payment');
+  assert.deepEqual(lines.filter(line => line.startsWith('Recipient (')), [`Recipient (${privacy}): ${recipient}`]);
+  assert.ok(lines.includes(`Amount: ${amount} ZEC`));
+  assert.deepEqual(lines.filter(line => line.startsWith('Memo:')), memo ? ['Memo: ' + JSON.stringify(memo)] : []);
+  const feeLine = lines.find(line => line.startsWith('Network fee:'));
+  const fee = parseZec(/^Network fee: ([0-9.]+) ZEC$/.exec(feeLine)[1]);
+  const total = formatZec(parseZec(amount) + fee);
+  assert.ok(lines.includes(`Total (amount + fee): ${total} ZEC`));
+  assert.equal(lines.includes('The shielded recipient address and amount are hidden on the blockchain.'), privacy === 'shielded');
+  assert.equal(lines.includes('The transparent recipient address and amount will be public on the blockchain.'), privacy === 'public');
+  const operationId = /^Operation ID: (\S+)$/.exec(lines.at(-1))[1];
+  return {operationId, fee};
+}
+
 // Compare the actual CLI outputs on both sides of a mined transfer, including the reviewed fee.
 async function transfer(ths, sender, receiver, amount, memo) {
   const call = async (profile, args, options = {}) => cli(args, { profile, ...options });
@@ -83,13 +100,22 @@ async function transfer(ths, sender, receiver, amount, memo) {
   const decoded = execFileSync(process.env.ZCASH_WALLET_TEST_QR_DECODER, {input: screen, encoding: 'utf8'}).trimEnd();
   assert.equal(decoded, request);
   const args = memo ? ['send', destination, amount, '--memo'] : ['send', decoded];
+  // A QR-decoded request and the equivalent pasted address must disclose the same payment.
+  let pasted;
+  if (!memo) {
+    const declined = await call(sender, ['send', destination, amount], {decision: 'yes'});
+    assert.equal(declined.value.payment.phase, 'abandoned');
+    pasted = declined.reviews[0];
+  }
   const sent = await call(sender, args, { decision: 'approve', memo });
   const [review] = sent.reviews;
-  const outputs = review.steps.flatMap(step => step.outputs).filter(out => out.kind === 'payment');
-  assert.equal(outputs.length, 1);
-  assert.equal(outputs[0].recipient, destination);
-  assert.equal(outputs[0].amountZEC, amount);
-  assert.equal(outputs[0].memo?.text, memo);
+  const {operationId, fee} = checkSendReview(review, destination, amount, 'shielded', memo);
+  if (pasted) {
+    // Only the operation identity may differ between these two proposals.
+    const withoutId = screen => screen.split('\n').filter(line => !line.startsWith('Operation ID:'));
+    assert.deepEqual(withoutId(pasted), withoutId(review));
+    console.log('Passed shielded approval: pasted address and decoded QR show the same recipient, amount, fee and total');
+  }
   const pendingTxid = sent.value.payment.steps[0].txid;
   const pending = (await call(sender, ['history'], {presentation: 'text'})).value;
   const pendingRow = pending.split('\n').findIndex(line => line.trim() === pendingTxid);
@@ -101,7 +127,7 @@ async function transfer(ths, sender, receiver, amount, memo) {
     for (const who of [sender, receiver]) {
       const sdk = (await call(who, ['sync'])).value.balance.amounts.ironwood;
       const report = (await call(who, ['balance'], {presentation: 'text'})).value;
-      assert.ok(report.startsWith('Spendable now: ' + formatZec(BigInt(sdk.spendable)) + ' ZEC\n'));
+      assert.ok(report.startsWith('Spendable now (shielded): ' + formatZec(BigInt(sdk.spendable)) + ' ZEC\n'));
       if (depth >= 3 && BigInt(sdk.pendingSpendability) > 0n)
         assert.match(report, /still pending in the wallet/);
       if (who === receiver && depth === 4) assert.equal(BigInt(sdk.spendable), receiverBefore + parseZec(amount));
@@ -115,12 +141,11 @@ async function transfer(ths, sender, receiver, amount, memo) {
   await ths.produceBlock(1);
   await call(sender, ['sync']);
   await call(receiver, ['sync']);
-  const receipt = (await call(sender, ['resume', review.operationId])).value.payment;
+  const receipt = (await call(sender, ['resume', operationId])).value.payment;
   assert.equal(receipt.steps.length, 1);
   const [{ txid, observation }] = receipt.steps;
   assert.equal(observation.state, 'mined');
   const value = parseZec(amount);
-  const fee = parseZec(review.totalFeeZEC);
   assert.ok(fee > 0n);
   assert.equal(await balance(sender), senderBefore - value - fee);
   assert.equal(await balance(receiver), receiverBefore + value);
@@ -137,7 +162,7 @@ async function transfer(ths, sender, receiver, amount, memo) {
     if (profile === sender) assert.ok(row.includes('Fee ' + formatZec(fee) + ' ZEC'));
     const data = (await call(profile, ['balance'])).value;
     assert.ok((await call(profile, ['balance'], {presentation: 'text'})).value
-      .startsWith('Spendable now: ' + formatZec(BigInt(data.amounts.ironwood.spendable)) + ' ZEC\n'));
+      .startsWith('Spendable now (shielded): ' + formatZec(BigInt(data.amounts.ironwood.spendable)) + ' ZEC\n'));
   }
   return txid;
 }
@@ -157,7 +182,7 @@ async function verifyReceivingWallet(ths, endpoint, payerAddress, hooks) {
   await receiver(['sync']);
   assert.equal((await receiver(['balance'])).value.amounts.total, '0');
   const empty = (await cli(['balance'], {profile: 'receiver', presentation: 'text'})).value;
-  assert.ok(empty.startsWith('Spendable now: 0 ZEC\n') && empty.includes('Scan complete'));
+  assert.ok(empty.startsWith('Spendable now (shielded): 0 ZEC\n') && empty.includes('Scan complete'));
 
   const before = hooks.attempts.length;
   const unfunded = await cli(['send', payerAddress, '1'], { profile: 'receiver', success: false });
@@ -222,6 +247,26 @@ async function verifyReceivingWallet(ths, endpoint, payerAddress, hooks) {
   assert.equal((await watched(['balance'])).value.amounts.total, (await baseline(['balance'])).value.amounts.total);
   assert.deepEqual(minedHistory((await watched(['history'])).value.items), minedHistory(payerHistory));
   console.log('Passed funded watch-only date recovery against a full scan');
+  // Repeat Bob's two equal receipts to shielded and transparent addresses. His
+  // transparent receipt must leave the amount available for a normal send alone.
+  const publicAddress = (await receiver(['address','--transparent'])).value.address;
+  const shieldedBefore = (await receiver(['balance'])).value.amounts.ironwood.spendable;
+  const publicSend = (await cli(['send', publicAddress, '0.002'], {decision:'approve'})).value.payment;
+  await ths.produceBlock(5);
+  await cli(['sync']);
+  await receiver(['sync']);
+  const publicReceipt = (await cli(['resume', publicSend.operationId])).value.payment;
+  assert.equal(publicReceipt.steps[0].observation.state, 'mined');
+  const rows = (await cli(['history'], {profile:'receiver', presentation:'text'})).value.split('\n');
+  for (const [id, type] of [[incoming,'shielded'], [publicSend.steps[0].txid,'transparent']]) {
+    const i = rows.findIndex(line => line.trim() === id);
+    assert.ok(i > 0 && rows[i - 1].startsWith('Received 0.002 ZEC · ' + type + ' · Mined at block '),
+      'expected a ' + type + ' receipt for ' + id + ': ' + rows[i - 1]);
+  }
+  const balances = (await cli(['balance'], {profile:'receiver', presentation:'text'})).value;
+  assert.ok(balances.startsWith('Spendable now (shielded): ' + formatZec(BigInt(shieldedBefore)) + ' ZEC\n'));
+  assert.ok(balances.includes('Transparent funds ready for shielding (before fees): 0.002 ZEC'));
+  console.log('Passed shielded and transparent receipt labels and separate spendable balance');
   console.log('Passed two-wallet send and receive, exact balances and fees, mined history, return payment and funded backup restore');
 }
 
@@ -336,11 +381,12 @@ try {
       const amount = '0.002';
       const cancelled = await cli(['send', publicAddress, amount, '--yes'], {decision: ''});
       assert.equal(cancelled.value.payment.phase, 'abandoned');
-      assert.equal(cancelled.reviews[0].steps[0].outputs.find(o => o.kind === 'payment').receiverPool, 'transparent');
+      checkSendReview(cancelled.reviews[0], publicAddress, amount, 'public');
       assert.equal(proxy.hooks.attempts.length, 0);
+      console.log('Passed transparent approval: public address and amount disclosed, cancellation did not broadcast');
       // Terminate both the CLI and its private helper while waiting at the unsigned review.
       const interrupted = await cli(['send', publicAddress, amount], {decision: '', crash: true});
-      const unsigned = interrupted.reviews[0].operationId;
+      const {operationId: unsigned} = checkSendReview(interrupted.reviews[0], publicAddress, amount, 'public');
       assert.ok((await cli(['resume'])).value.operations.some(s => s.operationId === unsigned));
       assert.equal((await cli(['resume', unsigned])).value.payment.steps.some(s => s.txid), false);
       await cli(['send', publicAddress, amount], { success: false });
@@ -349,7 +395,7 @@ try {
       // Fund an owned public receiver by sending from the same test account.
       proxy.hooks.drop = 'after';
       const sent = await cli(['send', publicAddress, amount], { decision: 'approve' });
-      const op = sent.reviews[0].operationId;
+      const {operationId: op} = checkSendReview(sent.reviews[0], publicAddress, amount, 'public');
       assert.equal(proxy.hooks.attempts.length, 1);
       const seen = (await cli(['resume', op])).value.payment;
       assert.ok(seen.steps[0].txid);
@@ -406,9 +452,9 @@ try {
       const uri = 'zcash:' + address + '?amount=0.001&memo=' + Buffer.from('regtest memo').toString('base64url');
       const memoSend = await cli(['send', uri, '--request-id', 'repeatable-memo-payment'], {decision:'approve'});
       await ths.produceBlock(2); await cli(['sync']);
-      const receipt = (await cli(['resume', memoSend.reviews[0].operationId])).value.payment;
+      const {operationId: memoId} = checkSendReview(memoSend.reviews[0], address, '0.001', 'shielded', 'regtest memo');
+      const receipt = (await cli(['resume', memoId])).value.payment;
       assert.equal(receipt.steps[0].observation.state, 'mined');
-      assert.ok(memoSend.reviews[0].steps.flatMap(step => step.outputs).some(out => out.memo?.text === 'regtest memo'));
       const walletHistory = (await cli(['history'])).value.items;
       assert.ok(walletHistory.some(entry => entry.txid === receipt.steps[0].txid));
       await cli(['send', uri, '--request-id', 'repeatable-memo-payment'], {success: false});
