@@ -117,11 +117,11 @@ sh scripts/test-wallet-payments.sh
 | Receive a shielded payment | Bob requests 0.002 ZEC. An independent decoder reads the terminal QR and compares it to the printed link. Alice approves that link and Bob receives exactly 0.002 ZEC after mining and syncing. |
 | Spend the received funds | The recipient sends some funds back. Both wallets record each transfer once, with the same transaction ID and mined height and the correct balance change. |
 | Recover a funded wallet | Two fresh profiles restore the same encrypted backup. One scans from the original birthday and one performs a full scan. Each must recover the same address, remaining balance and both mined transaction IDs. |
-| Review and validate a send | The suite checks the memo and payment output, cancellation, an unfunded spend, invalid decimal precision, ambiguous payment URIs, and a repeated request ID. |
+| Review and validate a send | The suite compares the approval screen for a pasted shielded address and its decoded QR link, checks the fee and total against both wallets, and checks the public-address warning, memo, cancellation and invalid requests. |
 | Shield and recover interrupted payments | Transparent funds are shielded, an unsigned proposal is abandoned after interruption, and an explicit retry submits the original bytes after a lost reply. The suite also checks the receipt after a chain reorganization. |
 | Resume an interrupted sync | Two copies of one funded wallet sync to the same target. The test presses Ctrl+C after a new checkpoint, reopens the interrupted wallet, and compares its resume height and final balance with the uninterrupted run. Look for `Passed Ctrl+C sync recovery`. |
 
-**Pass when** both recovery lines (`--birthday` and `--full-scan`) appear, followed by `Passed two-wallet send and receive` and `Passed chain reorganization`. Wait for the script to exit successfully.
+**Pass when** both recovery lines (`--birthday` and `--full-scan`) appear, followed by `Passed two-wallet send and receive` and `Passed chain reorganization`. The suite also sends equal amounts to shielded and transparent addresses for the same recipient and checks both history labels and the separate balances. Look for `Passed shielded and transparent receipt labels and separate spendable balance`. For payment approval specifically, look for `Passed shielded approval` and `Passed transparent approval`. Wait for the script to exit successfully.
 
 <a id="run-the-wallet-commands-by-hand-on-regtest"></a>
 
@@ -183,7 +183,22 @@ test "$REQUEST" = "zcash:$B?amount=0.002" && echo "Request matches Bob and the a
 alice send "$REQUEST"
 ```
 
-Press Enter at the approval prompt to cancel. The result should report an abandoned payment. Run the next send, check Bob’s address, exactly 0.002 ZEC and the fee, then type `approve`. Save the operation ID shown in the result.
+Before answering, read the screen. Check Bob’s full shielded address, the 0.002 ZEC he will receive, the network fee and the total leaving Alice’s wallet. The shielded address and payment amount are hidden on the blockchain. Press Enter to cancel. Compare with a pasted address and memo:
+
+```bash
+alice send "$B" 0.002 --memo
+```
+
+Enter `regtest coffee` at the private memo prompt. Check that the review includes the memo and the same payment details as the link. Press Enter to cancel.
+
+Try a transparent recipient using Bob’s disposable public address:
+
+```bash
+BOB_PUBLIC=$(address_of bob address --transparent)
+alice send "$BOB_PUBLIC" 0.002
+```
+
+Check that the screen labels the recipient public and says the address and amount will be public on the blockchain. Press Enter to cancel this payment too. For the next command, approve the original shielded request by typing `approve`. Save the operation ID shown in the result.
 
 ```bash
 alice send "$REQUEST"

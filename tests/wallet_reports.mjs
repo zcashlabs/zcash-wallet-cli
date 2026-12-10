@@ -40,22 +40,44 @@ test('partial balance describes the last fully scanned block and counts only sen
     transparent: {regular: {...zero, spendable: 9000n}, coinbase: {...zero, pendingSpendability: 2n}},
   };
   const text = balanceReport({amounts, scan});
-  assert.ok(text.startsWith('Spendable now: 0.00000001 ZEC\n'));
+  assert.ok(text.startsWith('Spendable now (shielded): 0.00000001 ZEC\n'));
   assert.ok(text.includes('Change awaiting confirmations: 0.000042 ZEC'));
   assert.ok(text.includes('0.00009 ZEC is below the shielding threshold'));
   assert.ok(text.includes('Scan incomplete — fully scanned through block 91 (known tip 100)'));
 });
 
-test('receipts distinguish failed or unknown submission, mining, and chain removal', () => {
+test('receipts distinguish failed or unknown submission, mining, and chain removal', async () => {
   const txid = 'a'.repeat(64);
-  const history = (attempts, observation) => historyReport([], [{steps: [{
+  const history = (attempts, observation) => historyReport({}, [], [{steps: [{
     txid, attempts, observation, expiry: {confirmedUnminedAt: null},
   }]}], scan);
-  assert.match(history([{outcome: 'unknown'}], null), /Submission unconfirmed/);
-  assert.match(history([{outcome: 'rejected'}], null), /Submission rejected/);
-  assert.match(history([{outcome: 'acknowledged'}], null), /Submitted, awaiting mining/);
-  assert.match(history([], {state: 'mined', inclusion: {height: 90}}), /Mined at block 90/);
-  assert.match(history([], {state: 'offMainChain'}), /Removed from the main chain/);
+  assert.match(await history([{outcome: 'unknown'}], null), /Submission unconfirmed/);
+  assert.match(await history([{outcome: 'rejected'}], null), /Submission rejected/);
+  assert.match(await history([{outcome: 'acknowledged'}], null), /Submitted, awaiting mining/);
+  assert.match(await history([], {state: 'mined', inclusion: {height: 90}}), /Mined at block 90/);
+  assert.match(await history([], {state: 'offMainChain'}), /Removed from the main chain/);
+});
+
+test('receipt labels follow the outputs received by this account, including mixed and incomplete records', async () => {
+  const entry = {accountId:'bob', txid:'receipt', totalReceived:200000n, totalSpent:0n, minedHeight:119};
+  const output = (pool, value, who = 'bob') => ({pool, value, receivingAccountIds:[who]});
+  const label = async outputs => {
+    const wallet = {getTransaction: async ({txid}) => {
+      assert.equal(txid, entry.txid);
+      return outputs === null ? null : {outputs};
+    }};
+    return (await historyReport(wallet, [entry], [], scan)).split('\n')[0];
+  };
+  for (const pool of ['ironwood','sapling','legacyOrchard']) {
+    assert.equal(await label([output(pool,200000n),output('transparent',30000n,'alice')]),
+      'Received 0.002 ZEC · shielded · Mined at block 119');
+  }
+  assert.equal(await label([output('transparent',200000n),output('ironwood',0n)]),
+    'Received 0.002 ZEC · transparent · Mined at block 119');
+  assert.match(await label([output('ironwood',100000n),output('transparent',100000n)]), / · shielded and transparent · /);
+  for (const outputs of [null, [], [output('transparent',null)], [output('ironwood',100000n)]]) {
+    assert.match(await label(outputs), / · fund type unavailable · /);
+  }
 });
 
 const {birthdayByDate, blockTime} = await import(pathToFileURL(join(bundle, 'dist/birthday.js')));

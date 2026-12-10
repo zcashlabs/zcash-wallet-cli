@@ -1,5 +1,5 @@
 import { formatZec } from '@zcashlabs/zcash.js';
-import type { HistoryEntry, PaymentState, ScanState, WalletBalance } from '@zcashlabs/zcash.js';
+import type { HistoryEntry, PaymentState, ScanState, WalletBalance, WalletClient } from '@zcashlabs/zcash.js';
 import { shieldPolicy } from './payments.js';
 
 function zec(amount: bigint): string { return formatZec(amount) + ' ZEC'; }
@@ -20,7 +20,7 @@ export function balanceReport({ amounts, scan }: WalletBalance): string {
   } else {
     // Ordinary send uses only Ironwood. Shielding uses owned transparent inputs separately.
     const pool = amounts.ironwood;
-    lines.push('Spendable now: ' + zec(pool.spendable));
+    lines.push('Spendable now (shielded): ' + zec(pool.spendable));
     lines.push('Change awaiting confirmations: ' + zec(pool.changePendingConfirmation));
     lines.push('Other shielded funds awaiting confirmations or scanning: ' + zec(pool.pendingSpendability));
     const transparent = amounts.transparent.regular.spendable + amounts.transparent.coinbase.spendable;
@@ -54,11 +54,33 @@ function paymentStatus(entry?: HistoryEntry, step?: Step): string {
   return step ? 'Prepared, no recorded submission' : 'Unmined';
 }
 
-function transfer(entry?: HistoryEntry): string {
+// A transaction can contain another recipient's outputs. Classify only the funds
+// received by this account, once their values account for the entire receipt.
+async function receivedFunds(wallet: Pick<WalletClient, 'getTransaction'>, entry: HistoryEntry): Promise<string> {
+  const tx = await wallet.getTransaction({txid: entry.txid});
+  let shielded = 0n;
+  let transparent = 0n;
+  for (const output of tx?.outputs ?? []) {
+    if (!output.receivingAccountIds.includes(entry.accountId)) continue;
+    if (output.value === null) return 'fund type unavailable';
+    switch (output.pool) {
+      case 'transparent': transparent += output.value; break;
+      case 'sapling':
+      case 'ironwood':
+      case 'legacyOrchard': shielded += output.value; break;
+      default: return 'fund type unavailable';
+    }
+  }
+  if (shielded + transparent !== entry.totalReceived || entry.totalReceived === 0n) return 'fund type unavailable';
+  if (shielded && transparent) return 'shielded and transparent';
+  return shielded ? 'shielded' : 'transparent';
+}
+
+async function transfer(wallet: Pick<WalletClient, 'getTransaction'>, entry?: HistoryEntry): Promise<string> {
   if (!entry) return 'Outgoing · amount unavailable';
   const { balanceDelta: net, totalSpent, totalReceived, fee } = entry;
   if (entry.isShielding) return 'Shielding ' + zec(totalReceived);
-  if (!totalSpent) return 'Received ' + zec(totalReceived);
+  if (!totalSpent) return 'Received ' + zec(totalReceived) + ' · ' + await receivedFunds(wallet, entry);
   if (fee === null) return (net < 0n ? 'Outgoing' : 'Wallet transfer') + ' · net balance change ' + zec(net);
   const transferred = net + fee;
   if (transferred < 0n) return 'Sent ' + zec(-transferred);
@@ -66,7 +88,8 @@ function transfer(entry?: HistoryEntry): string {
   return 'Internal transfer · net transfer ' + zec(0n);
 }
 
-export function historyReport(entries: readonly HistoryEntry[], operations: readonly PaymentState[], scan: ScanState): string {
+export async function historyReport(wallet: Pick<WalletClient, 'getTransaction'>, entries: readonly HistoryEntry[],
+                                    operations: readonly PaymentState[], scan: ScanState): Promise<string> {
   const records = new Map<string, { entry?: HistoryEntry; step?: Step }>();
   for (const entry of entries) records.set(entry.txid, { entry });
   for (const operation of operations) {
@@ -77,7 +100,8 @@ export function historyReport(entries: readonly HistoryEntry[], operations: read
   const lines = [];
   for (const [txid, { entry, step }] of records) {
     const fee = entry && entry.totalSpent > 0n && entry.fee !== null ? ' · Fee ' + zec(entry.fee) : '';
-    lines.push(transfer(entry) + ' · ' + paymentStatus(entry, step) + fee, '  ' + txid);
+    const summary = await transfer(wallet, entry);
+    lines.push(summary + ' · ' + paymentStatus(entry, step) + fee, '  ' + txid);
   }
   if (!lines.length) lines.push('No transactions recorded.');
   lines.push(scanSummary(scan));

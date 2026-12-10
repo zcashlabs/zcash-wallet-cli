@@ -1777,6 +1777,7 @@ dependencies = [
  "quircs",
  "rpassword",
  "rustix",
+ "serde",
  "serde_json",
  "tempfile",
  "zcash-wallet-core",

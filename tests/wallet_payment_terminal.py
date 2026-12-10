@@ -30,8 +30,13 @@ if "--memo" in args:
 if "decision" in request:
     def review(screen):
         text = screen.decode().replace("\r\n", "\n")
-        start = text.index("{")
-        reviews.append(json.JSONDecoder().raw_decode(text[start:])[0])
+        if args[0] == "send":
+            start = text.index("Review payment\n")
+            end = text.index("\nType approve to authorize", start)
+            reviews.append(text[start:end])
+        else:
+            start = text.index("{")
+            reviews.append(json.JSONDecoder().raw_decode(text[start:])[0])
         return request["decision"]
     answers.append(("press Enter to cancel: ", review))
 value = case.run_wallet(request.get("profile", "payer"), args, answers, success=request.get("success", True),

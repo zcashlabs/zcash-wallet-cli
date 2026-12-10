@@ -153,7 +153,7 @@ async function execute(input: Request, network: Network | BuiltinNetwork, approv
           const page = await wallet.getHistory({ accountId, limit: 200, ...(cursor ? { cursor } : {}) });
           items.push(...page.items);
           if (!page.nextCursor) {
-            if (input.action === 'historyReport') return historyReport(items, await listPayments(wallet), page.scan);
+            if (input.action === 'historyReport') return await historyReport(wallet, items, await listPayments(wallet), page.scan);
             return { items, scan: page.scan, historyComplete: page.historyComplete };
           }
           cursor = page.nextCursor;
