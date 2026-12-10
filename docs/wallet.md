@@ -183,6 +183,10 @@ zcash-wallet-cli --wallet-dir "$HOME/restored-wallet" restore \
   --backup /path/to/recovery.age --birthday "$BIRTHDAY"
 ```
 
+## Update a signed installation
+
+Run `zcash-wallet-cli update --search` (or `--check`) to see the installed and available CLI and helper. Run `zcash-wallet-cli update` to install both. It verifies their signed checksums for your platform before switching the executable. An interrupted download or a missing helper leaves the previous installation usable. If you built from source, repeat the CLI and helper build steps above from the same updated checkout.
+
 During the first wallet use after a release upgrade, the CLI locks and copies the closed database, opens the copy with the previous and new helpers, compares the stored account, scan state and amounts, and switches the active directory only after a match. The previous database stays in the private profile. Do not operate both copies independently. Node-container replacement does not move wallet files.
 
 <a id="test-a-source-build"></a>

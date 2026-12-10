@@ -270,8 +270,13 @@ To exercise a wallet database upgrade on either platform, build two test version
     ZCASH_WALLET_RELEASE_VERSION="$version" cargo build --locked --bin zcash-wallet-cli
     cp "$CARGO_TARGET_DIR/debug/zcash-wallet-cli" "$stage/wallet-cli-$version"
   done
-  ZCASH_WALLET_TEST_PREVIOUS="$stage/wallet-cli-0.0.1" \
-  ZCASH_WALLET_TEST_NEXT="$stage/wallet-cli-0.0.2" \
-    python3 tests/wallet_cli_linux.py WalletCLI.test_upgrade_reopens_private_copy -v
+  export ZCASH_WALLET_TEST_PREVIOUS="$stage/wallet-cli-0.0.1"
+  export ZCASH_WALLET_TEST_NEXT="$stage/wallet-cli-0.0.2"
+  python3 tests/test_wallet_update.py -v
+  python3 tests/wallet_cli_linux.py WalletCLI.test_upgrade_reopens_private_copy -v
 )
 ```
+
+The update fixture requires OpenSSL on the test host and uses two native CLI builds and a local test signing key. It checks discovery, activation and failed verification without touching your installed wallet. The release workflow also verifies the finished pair against the official release signature before publication.
+
+For a manual Regtest confirmation check, send a small payment from Alice to Bob. Mine one block, run `alice sync` and `bob sync`, then check both balances. Repeat one block at a time. Compare the pending receipt and change with `--json balance` at each height. When the count reaches three, compare the spendable amount with the SDK. A receipt can still show as pending until the next block. Mining more blocks alone does not increase the amount received.

@@ -50,6 +50,12 @@ struct Recovery {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Install the latest signed CLI and matching wallet helper.
+    Update {
+        /// Show the installed and available versions without installing them.
+        #[arg(long, visible_alias = "check")]
+        search: bool,
+    },
     /// Check mainnet access through the wallet SDK and return the server height.
     Probe { url: String },
     /// Save the server address for this profile (plaintext is allowed only on loopback).
@@ -175,7 +181,7 @@ impl Recovery {
 }
 
 impl Wallet {
-    pub(super) fn print_receive(
+    pub(super) fn print_command(
         &self,
         value: &Value,
         output: &mut std::io::StdoutLock<'_>,
@@ -184,6 +190,28 @@ impl Wallet {
             return Ok(false);
         };
         match action {
+            Action::Update { .. } => {
+                writeln!(
+                    output,
+                    "{}",
+                    value["status"].as_str().context("Missing update status")?
+                )?;
+                if let Some(next) = value["next"].as_str() {
+                    writeln!(output, "{next}")?;
+                } else {
+                    for (label, installed, available) in [
+                        ("CLI", "installed_cli", "available_cli"),
+                        ("Wallet helper", "installed_helper", "available_helper"),
+                    ] {
+                        writeln!(
+                            output,
+                            "{label}: {} installed, {} available",
+                            value[installed].as_str().unwrap_or("none"),
+                            value[available].as_str().unwrap_or("none")
+                        )?;
+                    }
+                }
+            }
             Action::Receive { amount: Some(_) } => super::receive::print_request(
                 output,
                 value["uri"].as_str().context("Missing payment link")?,
@@ -227,7 +255,7 @@ fn approve(review: &Value) -> Result<bool> {
     Ok(line.trim_end() == "approve")
 }
 
-fn open(path: Option<&std::path::Path>) -> Result<zcash_wallet_core::Wallet> {
+fn wallet_root(path: Option<&std::path::Path>) -> Result<PathBuf> {
     let root = match path {
         Some(path) => path.to_owned(),
         None => {
@@ -241,7 +269,7 @@ fn open(path: Option<&std::path::Path>) -> Result<zcash_wallet_core::Wallet> {
             base.join("zovereign/wallet")
         }
     };
-    zcash_wallet_core::Wallet::open(&root)
+    Ok(root)
 }
 
 impl Endpoint {
@@ -260,9 +288,21 @@ pub(super) fn run(cli: &super::Cli) -> Result<Value> {
         ensure!(!cli.json && std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
                 && std::io::stderr().is_terminal(),
             "Choose a wallet command. Run zcash-wallet-cli --help, or run zcash-wallet-cli in a private terminal for guided setup");
-        return guided::run(&open(cli.wallet.wallet_dir.as_deref())?, cli);
+        let root = wallet_root(cli.wallet.wallet_dir.as_deref())?;
+        return guided::run(&zcash_wallet_core::Wallet::open(&root)?, cli);
     };
-    let wallet = open(cli.wallet.wallet_dir.as_deref())?;
+    let root = wallet_root(cli.wallet.wallet_dir.as_deref())?;
+    if let Action::Update { search } = action {
+        return super::update::run(
+            &root,
+            if *search {
+                super::update::Mode::Search
+            } else {
+                super::update::Mode::Install
+            },
+        );
+    }
+    let wallet = zcash_wallet_core::Wallet::open(&root)?;
     if let Action::Probe { url } = action {
         return Ok(
             serde_json::json!({"endpoint": url, "height": wallet.tip(url)?, "chain": "main"}),
@@ -319,7 +359,7 @@ pub(super) fn run(cli: &super::Cli) -> Result<Value> {
     };
     let mut progress = |height| eprintln!("Scanned through block {height}");
     match action {
-        Action::Probe { .. } | Action::Endpoint { .. } => {
+        Action::Update { .. } | Action::Probe { .. } | Action::Endpoint { .. } => {
             unreachable!("handled before unlocking")
         }
         Action::Init(options) => create_new(&wallet, &options.resolve(&wallet)?, &password),

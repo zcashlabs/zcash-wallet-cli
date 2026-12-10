@@ -17,6 +17,7 @@ path = "../../tests/decode_terminal_qr.rs"
 anyhow.workspace = true
 clap.workspace = true
 zcash-wallet-core = { path = "../zcash-wallet-core" }
+tempfile = "3"
 rpassword = "7"
 rustix = { version = "1", features = ["termios"] }
 zeroize = "1"

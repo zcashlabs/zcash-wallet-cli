@@ -1,4 +1,20 @@
 //! Local, single-account wallet management for a private user directory.
+/// Directory of signed release pairs beside the public CLI executable.
+pub const RELEASES_DIR: &str = ".zcash-wallet-releases";
+
+/// Locate the installation directory for a bootstrap or paired executable.
+pub fn install_dir(executable: &std::path::Path) -> Option<&std::path::Path> {
+    let parent = executable.parent()?;
+    match parent.parent().filter(|ancestor| {
+        ancestor
+            .file_name()
+            .is_some_and(|name| name == RELEASES_DIR)
+    }) {
+        Some(releases) => releases.parent(),
+        None => Some(parent),
+    }
+}
+
 mod bridge;
 mod payment;
 mod tunnel;

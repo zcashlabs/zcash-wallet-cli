@@ -41,6 +41,12 @@ trap 'rm -rf "$stage"' EXIT
 if [ "$mode" = automated ]; then
     cargo build --locked --example decode_terminal_qr --manifest-path "$root/Cargo.toml" --target-dir "$root/target"
     cp "$root/target/debug/examples/decode_terminal_qr" "$stage/decode_terminal_qr"
+    for version in 0.0.1 0.0.2; do
+        ZCASH_WALLET_RELEASE_VERSION="$version" cargo build --locked --bin zcash-wallet-cli \
+            --manifest-path "$root/Cargo.toml" --target-dir "$root/target/update-fixtures"
+        cp "$root/target/update-fixtures/debug/zcash-wallet-cli" "$root/target/update-fixtures/wallet-cli-$version"
+        cp "$root/target/update-fixtures/wallet-cli-$version" "$stage/wallet-cli-$version"
+    done
 fi
 for component in ths ths-runtime; do
     archive="$component-$target.tar.gz"

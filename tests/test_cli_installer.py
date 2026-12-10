@@ -2,6 +2,7 @@
 
 import hashlib
 import io
+import json
 import tarfile
 import os
 import platform
@@ -177,6 +178,11 @@ class Installer(ReleaseFixture):
         self.install(self.env["TAG"])
         output = subprocess.check_output([self.bin, "--version"], text=True)
         self.assertEqual(output.strip(), "zcash-wallet-cli " + self.env["TAG"][1:])
+        # The initial release CLI can complete a CLI-only install with its signed helper.
+        for args in (["update"], ["update", "--search"]):
+            result = subprocess.run([self.bin, "--json", *args], env=self.env,
+                                    check=True, capture_output=True, text=True)
+            self.assertEqual(json.loads(result.stdout)["installed_helper"], self.env["TAG"])
         wallet = self.root / "wallet"
         wallet.mkdir()
         self.install("--wallet", self.env["TAG"], str(wallet))

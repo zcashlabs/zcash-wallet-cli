@@ -24,3 +24,5 @@ Run the same command again to see your address, scan status, and spendable balan
 To request a specific amount, run `zcash-wallet-cli receive --amount 0.002` and share the link or terminal QR. [Request a payment](docs/wallet.md#request-a-payment)
 
 [Send and shield](docs/wallet.md#send-and-shield) · [Recover by date or height](docs/wallet.md#recovery-and-watch-only-access) · [Test the wallet on macOS or Linux](docs/testing/test-wallet.md) · [Set up a Zovereign node](https://github.com/zcashlabs/zovereign#run-a-node-and-local-wallet)
+
+[Update a signed installation](docs/wallet.md#update-a-signed-installation)
