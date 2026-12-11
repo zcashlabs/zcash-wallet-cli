@@ -3,14 +3,14 @@ import { accountIndex, blockHash, formatZec, diversifierIndex, createLightClient
 import type { BuiltinNetwork, Network, WalletClient } from '@zcashlabs/zcash.js';
 import { listPayments, payment, paymentAmount, PaymentError, confirmations, shieldPolicy } from './payments.js';
 import type { Approve, PaymentAction } from './payments.js';
-import { balanceReport, historyReport } from './reports.js';
+import { balanceReport, historyMemos, historyReport } from './reports.js';
 import { birthdayByDate } from './birthday.js';
 import { createInterface } from 'node:readline';
 import { readFileSync } from 'node:fs';
 
 interface Request {
   protocol: 1;
-  action: 'birthdayByDate' | 'tip' | 'init' | 'restore' | 'watch' | 'sync' | 'address' | 'balance' | 'history' | 'probe' | 'transparentAddress' | 'payment' | 'balanceReport' | 'historyReport';
+  action: 'birthdayByDate' | 'tip' | 'init' | 'restore' | 'watch' | 'sync' | 'address' | 'balance' | 'history' | 'probe' | 'transparentAddress' | 'payment' | 'balanceReport' | 'historyReport' | 'historyWithMemos' | 'historyReportWithMemos';
   payment?: PaymentAction;
   endpoint: string;
   db: string;
@@ -146,14 +146,26 @@ async function execute(input: Request, network: Network | BuiltinNetwork, approv
         return [balanceReport(balance), ...details].join('\n');
       }
       case 'history':
-      case 'historyReport': {
+      case 'historyReport':
+      case 'historyWithMemos':
+      case 'historyReportWithMemos': {
         const items = [];
         let cursor: string | undefined;
         for (;;) {
           const page = await wallet.getHistory({ accountId, limit: 200, ...(cursor ? { cursor } : {}) });
           items.push(...page.items);
           if (!page.nextCursor) {
-            if (input.action === 'historyReport') return await historyReport(wallet, items, await listPayments(wallet), page.scan);
+            if (input.action === 'historyReport' || input.action === 'historyReportWithMemos') {
+              return await historyReport(wallet, items, await listPayments(wallet), page.scan, input.action === 'historyReportWithMemos');
+            }
+            if (input.action === 'historyWithMemos') {
+              const detailed = [];
+              for (const entry of items) {
+                const tx = await wallet.getTransaction({txid: entry.txid});
+                detailed.push({...entry, memos: historyMemos(tx, entry.accountId)});
+              }
+              return {items: detailed, scan: page.scan, historyComplete: page.historyComplete};
+            }
             return { items, scan: page.scan, historyComplete: page.historyComplete };
           }
           cursor = page.nextCursor;

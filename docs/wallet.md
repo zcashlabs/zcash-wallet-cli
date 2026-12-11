@@ -92,11 +92,14 @@ zcash-wallet-cli sync
 zcash-wallet-cli receive
 zcash-wallet-cli balance
 zcash-wallet-cli history
+zcash-wallet-cli history --memos
 ```
 
 For scripts, pass an explicit command. For example, `zcash-wallet-cli --json probe http://127.0.0.1:9067` checks a local wallet server. To switch servers, run `zcash-wallet-cli endpoint URL` and confirm.
 
-`balance` shows shielded ZEC available to send now. Transparent ZEC has its own line showing how much is ready to shield before fees. A partial scan shows its last fully scanned block. An unfunded wallet with a complete scan shows zero. If the balance is unavailable, sync again. `history` labels incoming payments as shielded, transparent, or both using the outputs your account received. It shows “fund type unavailable” when the wallet lacks the output details for a receipt. Each row also shows the payment state, transaction ID, and the mined block and outgoing fee when known. Run `sync` to refresh your wallet. For scripts, `--json balance` and `--json history` return the original SDK fields with monetary amounts in zatoshis (100,000,000 per ZEC). To exercise payments with test coins, follow the [wallet test guide](testing/test-wallet.md).
+`balance` shows shielded ZEC available to send now. Transparent ZEC has its own line showing how much is ready to shield before fees. A partial scan shows its last fully scanned block. An unfunded wallet with a complete scan shows zero. If the balance is unavailable, sync again. `history` labels incoming payments as shielded, transparent, or both using the outputs your account received. It shows “fund type unavailable” when the wallet lacks the output details for a receipt. Shielded payments with a known memo show `Memo available`. In a private terminal, run `history --memos` to read sent and received text. Each memo identifies its direction, pool and output number. Empty, binary and unavailable memos have separate labels. Transparent outputs have no memo field. Use `--json history --memos` to include memo details in a script.
+
+Each row also shows the payment state, transaction ID, and the mined block and outgoing fee when known. Run `sync` to refresh your wallet. For scripts, `--json balance` and `--json history` return the original SDK fields with monetary amounts in zatoshis (100,000,000 per ZEC). To exercise payments with test coins, follow the [wallet test guide](testing/test-wallet.md).
 
 After mining, sync and run `balance` to see how many confirmations a pending receipt, change output or shielding payment still needs. The current wallet policy requires at least three. If the SDK still marks a payment pending at that point, the CLI says so. Sync again after the next block. On mainnet, a recent block-time sample can also give a rough wait. Regtest blocks are mined on demand. An unmined payment has no confirmation countdown. For a partial scan, sync first. Transparent funds must be shielded before a shielded send.
 

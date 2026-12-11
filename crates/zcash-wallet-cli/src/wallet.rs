@@ -125,7 +125,11 @@ enum Action {
     /// Show spendable ZEC and how far the wallet has scanned.
     Balance,
     /// Show locally recorded wallet transactions.
-    History,
+    History {
+        /// Reveal the contents of shielded payment memos.
+        #[arg(long)]
+        memos: bool,
+    },
 }
 
 impl Recovery {
@@ -454,11 +458,12 @@ pub(super) fn run(cli: &super::Cli) -> Result<Value> {
             &password,
             &mut progress,
         ),
-        Action::History => wallet.read(
-            if cli.json {
-                Read::History
-            } else {
-                Read::HistoryReport
+        Action::History { memos } => wallet.read(
+            match (cli.json, memos) {
+                (true, false) => Read::History,
+                (true, true) => Read::HistoryWithMemos,
+                (false, false) => Read::HistoryReport,
+                (false, true) => Read::HistoryReportWithMemos,
             },
             &password,
             &mut progress,

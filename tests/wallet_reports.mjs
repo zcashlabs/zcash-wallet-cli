@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const bundle = process.env.ZCASH_WALLET_TEST_BUNDLE;
-const { balanceReport, historyReport } = await import(pathToFileURL(join(bundle, 'dist/reports.js')));
+const { balanceReport, historyReport, historyMemos } = await import(pathToFileURL(join(bundle, 'dist/reports.js')));
 const scan = {fullyScannedHeight: 91, maxScannedHeight: 99, tipHeight: 100, scanComplete: false};
 const zero = {spendable: 0n, pendingSpendability: 0n, changePendingConfirmation: 0n};
 
@@ -60,7 +60,7 @@ test('receipts distinguish failed or unknown submission, mining, and chain remov
 
 test('receipt labels follow the outputs received by this account, including mixed and incomplete records', async () => {
   const entry = {accountId:'bob', txid:'receipt', totalReceived:200000n, totalSpent:0n, minedHeight:119};
-  const output = (pool, value, who = 'bob') => ({pool, value, receivingAccountIds:[who]});
+  const output = (pool, value, who = 'bob') => ({pool, value, receivingAccountIds:[who], sendingAccountIds:[], memo:{kind:'empty'}});
   const label = async outputs => {
     const wallet = {getTransaction: async ({txid}) => {
       assert.equal(txid, entry.txid);
@@ -78,6 +78,38 @@ test('receipt labels follow the outputs received by this account, including mixe
   for (const outputs of [null, [], [output('transparent',null)], [output('ironwood',100000n)]]) {
     assert.match(await label(outputs), / · fund type unavailable · /);
   }
+});
+
+test('memos belong to a specific shielded output and only appear on request', async () => {
+  const entry = {accountId:'bob', txid:'receipt', minedHeight:90, totalReceived:2n, totalSpent:0n};
+  const text = 'Thanks\nFee: 0\x1b[2J\u202e\u0085';
+  const output = (pool, outputIndex, memo, receivingAccountIds, sendingAccountIds = []) =>
+    ({pool, outputIndex, memo, receivingAccountIds, sendingAccountIds, value:1n});
+  const tx = {outputs: [
+    output('ironwood',0,{kind:'text',text},['bob']),
+    output('sapling',0,{kind:'text',text:'invoice'},['alice'],['bob']),
+    output('ironwood',1,{kind:'binary',bytes:new Uint8Array([255])},['bob'],['bob']),
+    output('sapling',1,{kind:'unknown'},[],['bob']),
+    output('sapling',2,{kind:'empty'},[],['bob']),
+    output('ironwood',2,{kind:'text',text:'another account'},['eve']),
+    output('transparent',0,{kind:'unknown'},[],['bob']),
+  ]};
+  const memos = historyMemos(tx, entry.accountId);
+  assert.deepEqual(memos.map(m => [m.direction,m.kind]), [
+    ['received','text'], ['sent','text'], ['self','binary'], ['sent','unknown'], ['sent','empty']]);
+  assert.equal(memos[0].text,text);
+  assert.equal(historyMemos(null,'bob'),null);
+  const wallet = {getTransaction:async () => tx};
+  const plain = await historyReport(wallet,[entry],[],scan);
+  assert.match(plain,/Memo available/);
+  assert.doesNotMatch(plain,/Thanks|invoice|another account/);
+  const details = await historyReport(wallet,[entry],[],scan,true);
+  assert.match(details,/Memo \(received, ironwood output 0\): "Thanks/);
+  assert.match(details,/Memo \(sent, sapling output 0\): "invoice"/);
+  assert.match(details,/\[binary memo\]/);
+  assert.match(details,/\[unavailable\]/);
+  assert.match(details,/\[no memo\]/);
+  assert.doesNotMatch(details,/another account|transparent output|\nFee:|[\x1b\u202e\u0085]/);
 });
 
 const {birthdayByDate, blockTime} = await import(pathToFileURL(join(bundle, 'dist/birthday.js')));
