@@ -1,7 +1,7 @@
 import { pendingDetails, recordBlockInterval } from './spendability.js';
 import { accountIndex, blockHash, formatZec, diversifierIndex, createLightClient, createWalletClient, isZcashError, resolveBirthday } from '@zcashlabs/zcash.js';
 import type { BuiltinNetwork, Network, WalletClient } from '@zcashlabs/zcash.js';
-import { listPayments, payment, paymentAmount, PaymentError, confirmations, shieldPolicy } from './payments.js';
+import { listPayments, payment, paymentAmount, PaymentError, BlockedPaymentError, confirmations, shieldPolicy } from './payments.js';
 import type { Approve, PaymentAction } from './payments.js';
 import { balanceReport, historyReport } from './reports.js';
 import { birthdayByDate } from './birthday.js';
@@ -23,8 +23,8 @@ interface Request {
   amount?: string;
 }
 
-function emit(type: string, data: unknown) {
-  process.stdout.write(JSON.stringify({ type, data }, (_, value) =>
+function emit(type: string, data: unknown, blockedPayment?: BlockedPaymentError['blockedPayment']) {
+  process.stdout.write(JSON.stringify({ type, data, blockedPayment }, (_, value) =>
     typeof value === 'bigint' ? value.toString() : value) + '\n');
 }
 
@@ -198,7 +198,8 @@ export async function serve(network: BuiltinNetwork | Network, interactive = fal
       emit('result', result);
     } finally { lines.close(); process.stdin.destroy(); }
   } catch (error) {
-    emit('error', isZcashError(error) || error instanceof PaymentError ? error.code : 'WALLET_OPERATION_FAILED');
+    emit('error', isZcashError(error) || error instanceof PaymentError ? error.code : 'WALLET_OPERATION_FAILED',
+      error instanceof BlockedPaymentError ? error.blockedPayment : undefined);
     process.exitCode = 1;
   }
 }

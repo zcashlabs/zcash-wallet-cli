@@ -227,6 +227,13 @@ pub(super) fn exchange(
                             s.len() <= 64 && s.bytes().all(|b| b.is_ascii_uppercase() || b == b'_')
                         })
                         .unwrap_or("UNKNOWN");
+                    if code == crate::BlockedPayment::CODE {
+                        if let Some(blocked) =
+                            crate::BlockedPayment::from_event(&event["blockedPayment"])
+                        {
+                            return Err(blocked.into());
+                        }
+                    }
                     bail!("Wallet helper reported {code}");
                 }
                 _ => bail!("Unknown wallet helper response"),

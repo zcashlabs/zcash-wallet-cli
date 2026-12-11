@@ -20,9 +20,35 @@ export const shieldPolicy: TransactionPolicy = {
   freshness: { mode: 'require-synced', maxLagBlocks: 0 },
 };
 
-// Only fixed diagnostic codes cross the Rust boundary. Never interpolate a memo, phrase or address.
+// Never put a memo, phrase, recipient, or an entire journal snapshot in a diagnostic.
 export class PaymentError extends Error {
   constructor(readonly code: string) { super(code); }
+}
+
+function lastRecordedStatus(state: PaymentState) {
+  const remaining = state.steps.filter(step => !step.txid || step.observation?.state !== 'mined');
+  if (remaining.length > 1) return 'multipleSteps';
+  const step = remaining[0];
+  if (step?.observation?.state === 'offMainChain') return 'offMainChain';
+  if (step?.expiry.confirmedUnminedAt != null) return 'expired';
+  if (step?.observation?.state === 'mempool') return 'inMempool';
+  const attempt = step?.attempts.at(-1);
+  if (attempt?.outcome === 'acknowledged') return 'submitted';
+  if (attempt?.outcome === 'rejected') return 'rejected';
+  if (attempt) return 'submissionUncertain';
+  if (state.phase === 'needsAttention') return 'needsAttention';
+  if (step?.txid || state.phase === 'ready') return 'prepared';
+  if (state.phase === 'proposed' || state.phase === 'awaitingAuthorization') return 'awaitingApproval';
+  if (state.phase === 'building') return 'building';
+  return 'needsAttention';
+}
+
+export class BlockedPaymentError extends PaymentError {
+  readonly blockedPayment;
+  constructor(state: PaymentState) {
+    super('UNRESOLVED_OPERATION_USE_RESUME');
+    this.blockedPayment = {operationId: state.operationId, status: lastRecordedStatus(state)};
+  }
 }
 
 function invalid(): never { throw new PaymentError('INVALID_PAYMENT_REQUEST'); }
@@ -151,7 +177,7 @@ export async function payment(wallet: WalletClient, account: AccountRecord, acti
   // The SDK may keep an entry in 'observing' after every step has a mined observation.
   const unfinished = history.find(state => state.phase !== 'complete' && state.phase !== 'abandoned'
     && !(state.steps.length && state.steps.every(step => step.txid && step.observation?.state === 'mined')));
-  if (unfinished) throw new PaymentError('UNRESOLVED_OPERATION_USE_RESUME');
+  if (unfinished) throw new BlockedPaymentError(unfinished);
   const idempotencyKey = action.requestId ?? randomUUID();
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(idempotencyKey)) invalid();
   const intent = action.kind === 'send' ? parseSend(action) : { kind: 'shield' as const, toPool: 'ironwood' as const };

@@ -18,7 +18,7 @@ pub fn install_dir(executable: &std::path::Path) -> Option<&std::path::Path> {
 mod bridge;
 mod payment;
 mod tunnel;
-pub use payment::{Payment, Recovery};
+pub use payment::{BlockedPayment, Payment, Recovery};
 
 use anyhow::{bail, ensure, Context, Result};
 use argon2::{Algorithm, Argon2, Params, Version};

@@ -389,7 +389,22 @@ try {
       const {operationId: unsigned} = checkSendReview(interrupted.reviews[0], publicAddress, amount, 'public');
       assert.ok((await cli(['resume'])).value.operations.some(s => s.operationId === unsigned));
       assert.equal((await cli(['resume', unsigned])).value.payment.steps.some(s => s.txid), false);
-      await cli(['send', publicAddress, amount], { success: false });
+      const blocked = (await cli(['send', publicAddress, amount], {success:false, presentation:'terminal'})).value;
+      assert.match(blocked, /Your new payment was not sent/);
+      assert.match(blocked, /last known state\): Awaiting approval/);
+      const command = blocked.trimEnd().split('\n').at(-1);
+      const detail = (await cli(['shield'], {success:false})).value;
+      assert.match(detail.error, /UNRESOLVED_OPERATION_USE_RESUME/);
+      assert.equal(detail.operation_id, unsigned);
+      assert.equal(detail.resume_command, command);
+      assert.equal(detail.last_known_state, 'Awaiting approval');
+      // Run the exact suggested arguments without supplying the driver's usual wallet path.
+      const [binary, ...argv] = JSON.parse(execFileSync('python3', ['-c',
+        'import json,shlex,sys;print(json.dumps(shlex.split(sys.stdin.read())))'], {input:command}));
+      assert.equal(binary, 'zcash-wallet-cli');
+      assert.deepEqual(argv, ['--wallet-dir=' + join(profiles, 'payer'), 'resume', unsigned]);
+      assert.equal((await cli(argv, {profile:null})).value.payment.operationId, unsigned);
+      assert.equal(proxy.hooks.attempts.length, 0);
       assert.equal((await cli(['resume', unsigned, '--abandon'], {decision: 'approve'})).value.payment.phase, 'abandoned');
       assert.equal(proxy.hooks.attempts.length, 0);
       // Fund an owned public receiver by sending from the same test account.
@@ -401,6 +416,14 @@ try {
       assert.ok(seen.steps[0].txid);
       assert.equal(seen.steps[0].observation.state, 'mempool');
       assert.equal((await cli(['resume', seen.steps[0].txid])).value.payment.operationId, op);
+      const blockedAfterBroadcast = (await cli(['send', publicAddress, amount], {success:false})).value;
+      assert.equal(blockedAfterBroadcast.operation_id, op);
+      // The persisted journal may still contain the uncertain submission rather than the live observation.
+      assert.ok(['Submission outcome unknown', 'Seen in the mempool, awaiting mining',
+        'Submission acknowledged, awaiting mining'].includes(blockedAfterBroadcast.last_known_state),
+        blockedAfterBroadcast.last_known_state);
+      assert.equal(proxy.hooks.attempts.length, 1);
+      console.log('Passed blocked send and shield: exact resume command selected the original payment without rebroadcast');
       await cli(['resume', op, '--retry'], { success: false });
       await ths.produceBlock(5);
       await cli(['sync']);

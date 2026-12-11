@@ -57,7 +57,19 @@ fn main() {
             {
                 return;
             }
-            if cli.json {
+            if let Some(blocked) = e.downcast_ref::<zcash_wallet_core::BlockedPayment>() {
+                let command = cli.wallet.resume_command(blocked);
+                let state = blocked.last_known_state();
+                if cli.json {
+                    println!(
+                        "{}",
+                        json!({"error":format!("{e:#}"), "operation_id":blocked.operation_id(),
+                        "last_known_state":state, "resume_command":command})
+                    );
+                } else {
+                    eprintln!("Your new payment was not sent.\nPrevious payment (last known state): {state}.\nInspect it without sending again:\n{command}");
+                }
+            } else if cli.json {
                 println!("{}", json!({"error":format!("{e:#}")}));
             } else {
                 eprintln!("Error: {e:#}");

@@ -183,6 +183,18 @@ impl Recovery {
 }
 
 impl Wallet {
+    pub(super) fn resume_command(&self, payment: &zcash_wallet_core::BlockedPayment) -> String {
+        let id = payment.operation_id();
+        match &self.wallet_dir {
+            None => format!("zcash-wallet-cli resume {id}"),
+            Some(path) => {
+                let directory = std::path::absolute(path).unwrap_or_else(|_| path.clone());
+                let arg = quote_wallet_dir(&directory);
+                format!("zcash-wallet-cli --wallet-dir={arg} resume {id}")
+            }
+        }
+    }
+
     pub(super) fn print_command(
         &self,
         value: &Value,
@@ -246,6 +258,16 @@ fn approve(review: &Value) -> Result<bool> {
     let mut line = String::new();
     BufReader::new(&tty).read_line(&mut line)?;
     Ok(line.trim_end() == "approve")
+}
+
+// Ordinary paths use POSIX quoting. For control or non-UTF-8 bytes, use Bash/Zsh
+// byte escapes so the copyable command stays on one line in the terminal.
+fn quote_wallet_dir(path: &std::path::Path) -> String {
+    let bytes = path.as_os_str().as_encoded_bytes();
+    if bytes.iter().all(|b| (b' '..=b'~').contains(b)) {
+        return format!("'{}'", path.to_string_lossy().replace('\'', "'\"'\"'"));
+    }
+    format!("$'{}'", bytes.escape_ascii())
 }
 
 fn wallet_root(path: Option<&std::path::Path>) -> Result<PathBuf> {
@@ -546,4 +568,27 @@ fn sync_complete(value: &Value) -> Result<Value> {
     Ok(Value::String(format!(
         "Sync complete at block {height} (100%)."
     )))
+}
+
+#[cfg(test)]
+mod blocked_payment_tests {
+    use super::quote_wallet_dir;
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt, path::Path, process::Command};
+
+    #[test]
+    fn suggested_wallet_directory_is_one_exact_shell_argument() {
+        for bytes in [
+            b"/tmp/Bob's wallet $1".as_slice(),
+            b"/tmp/line\nBob's wallet \\ \xff",
+        ] {
+            let argument = quote_wallet_dir(Path::new(OsStr::from_bytes(bytes)));
+            assert!(!argument.contains('\n'));
+            let output = Command::new("/bin/bash")
+                .args(["-c", &format!("printf '%s' --wallet-dir={argument}")])
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            assert_eq!(output.stdout, [b"--wallet-dir=".as_slice(), bytes].concat());
+        }
+    }
 }

@@ -1,8 +1,74 @@
 use crate::bridge::{exchange, Answer, Request};
 use crate::{read_backup, Wallet};
 use anyhow::{ensure, Context, Result};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+/// The existing journal entry that prevented a new payment from starting.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlockedPayment {
+    operation_id: String,
+    status: RecordedStatus,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum RecordedStatus {
+    AwaitingApproval,
+    Building,
+    Prepared,
+    Submitted,
+    InMempool,
+    SubmissionUncertain,
+    Rejected,
+    Expired,
+    OffMainChain,
+    MultipleSteps,
+    NeedsAttention,
+}
+
+impl BlockedPayment {
+    pub(crate) const CODE: &'static str = "UNRESOLVED_OPERATION_USE_RESUME";
+
+    pub(super) fn from_event(value: &Value) -> Option<Self> {
+        let blocked: Self = serde_json::from_value(value.clone()).ok()?;
+        // Only a journal ID from the pinned SDK may become a CLI argument.
+        (blocked.operation_id.len() == 64
+            && blocked.operation_id.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then_some(blocked)
+    }
+
+    /// ID accepted by the read-only resume command.
+    pub fn operation_id(&self) -> &str {
+        &self.operation_id
+    }
+
+    /// Plain-language summary of the last recorded observation.
+    pub fn last_known_state(&self) -> &'static str {
+        match self.status {
+            RecordedStatus::AwaitingApproval => "Awaiting approval",
+            RecordedStatus::Building => "Building the transaction",
+            RecordedStatus::Prepared => "Prepared, with no recorded submission",
+            RecordedStatus::Submitted => "Submission acknowledged, awaiting mining",
+            RecordedStatus::InMempool => "Seen in the mempool, awaiting mining",
+            RecordedStatus::SubmissionUncertain => "Submission outcome unknown",
+            RecordedStatus::Rejected => "Last submission attempt rejected",
+            RecordedStatus::Expired => "Expired without being mined",
+            RecordedStatus::OffMainChain => "Removed from the main chain",
+            RecordedStatus::MultipleSteps => "Multiple transaction steps are unresolved",
+            RecordedStatus::NeedsAttention => "Needs inspection",
+        }
+    }
+}
+
+impl std::fmt::Display for BlockedPayment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Wallet helper reported {}", Self::CODE)
+    }
+}
+
+impl std::error::Error for BlockedPayment {}
 
 /// Operation to perform with the original payment journal entry.
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -130,5 +196,28 @@ impl Wallet {
             Some(&mut review_payment),
         )
         .context("Wallet payment operation failed. Inspect the journal with 'zcash-wallet-cli resume' before starting another payment")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BlockedPayment;
+    use serde_json::json;
+
+    #[test]
+    fn blocked_error_requires_a_journal_id_and_known_state() {
+        let id = "a1".repeat(32);
+        let event = json!({"operationId": id, "status": "submitted"});
+        assert_eq!(
+            BlockedPayment::from_event(&event).unwrap().operation_id(),
+            id
+        );
+        for invalid in [
+            json!({"operationId":"", "status":"submitted"}),
+            json!({"operationId":";".repeat(64),"status":"submitted"}),
+            json!({"operationId":id,"status":"unknown future wire value"}),
+        ] {
+            assert!(BlockedPayment::from_event(&invalid).is_none());
+        }
     }
 }
