@@ -222,7 +222,7 @@ To check the terminal reports after the transfer, run `zcash-wallet-cli --wallet
 **4. Spend the received funds.**
 
 ```bash
-bob send "$A" 0.0005
+bob send "$A" 0.0005 --memo
 chain mine 5 && chain wait
 bob sync
 alice sync
@@ -230,7 +230,17 @@ bob balance
 alice balance
 ```
 
-Approve this send. Alice should gain 50,000 zatoshis, and Bob should spend 50,000 plus his reviewed fee. A second invocation of `bob balance` reopens the wallet.
+Enter `return payment` as the memo and approve the send. Alice should gain 50,000 zatoshis, and Bob should spend 50,000 plus his reviewed fee. A second invocation of `bob balance` reopens the wallet.
+
+In a private terminal, compare the default and detailed histories for the same transaction:
+
+```bash
+zcash-wallet-cli --wallet-dir "$BOB" history
+zcash-wallet-cli --wallet-dir "$BOB" history --memos
+zcash-wallet-cli --wallet-dir "$ALICE" history --memos
+```
+
+The default report shows `Memo available`. The detailed reports show `return payment` under the same txid, marked sent for Bob and received for Alice.
 
 **5. Receive transparent funds and shield them.**
 

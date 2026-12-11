@@ -146,6 +146,10 @@ pub enum Read<'a> {
     BalanceReport,
     /// Join local history and submission receipts for display.
     HistoryReport,
+    /// Include per-output memos in structured history.
+    HistoryWithMemos,
+    /// Reveal memos in the human-readable transaction report.
+    HistoryReportWithMemos,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -600,6 +604,8 @@ impl Wallet {
             Read::History => "history",
             Read::BalanceReport => "balanceReport",
             Read::HistoryReport => "historyReport",
+            Read::HistoryWithMemos => "historyWithMemos",
+            Read::HistoryReportWithMemos => "historyReportWithMemos",
             Read::Sync(target) => {
                 if let Some((height, hash)) = target {
                     ensure!(

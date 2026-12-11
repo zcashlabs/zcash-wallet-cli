@@ -160,6 +160,17 @@ async function transfer(ths, sender, receiver, amount, memo) {
     assert.ok(row.includes((profile === sender ? 'Sent ' : 'Received ') + amount + ' ZEC'));
     assert.ok(row.includes('Mined at block ' + observation.inclusion.height));
     if (profile === sender) assert.ok(row.includes('Fee ' + formatZec(fee) + ' ZEC'));
+    if (memo) {
+      assert.ok(!('memos' in history[0]), 'default JSON keeps its existing fields');
+      assert.ok(!human.join('\n').includes(memo), 'default text keeps the memo private');
+      const idLine = human.findIndex(line => line.trim() === txid);
+      assert.equal(human[idLine + 1].trim(), 'Memo available');
+      const detailed = (await call(profile, ['history','--memos'])).value.items.find(entry => entry.txid === txid);
+      const direction = profile === sender ? 'sent' : 'received';
+      assert.ok(detailed.memos.some(m => m.kind === 'text' && m.text === memo && m.direction === direction));
+      const display = (await call(profile, ['history','--memos'], {presentation:'text'})).value;
+      assert.ok(display.includes(JSON.stringify(memo)));
+    }
     const data = (await call(profile, ['balance'])).value;
     assert.ok((await call(profile, ['balance'], {presentation: 'text'})).value
       .startsWith('Spendable now (shielded): ' + formatZec(BigInt(data.amounts.ironwood.spendable)) + ' ZEC\n'));

@@ -1,5 +1,5 @@
 import { formatZec } from '@zcashlabs/zcash.js';
-import type { HistoryEntry, PaymentState, ScanState, WalletBalance, WalletClient } from '@zcashlabs/zcash.js';
+import type { HistoryEntry, PaymentState, ScanState, WalletBalance, WalletClient, WalletTransaction } from '@zcashlabs/zcash.js';
 import { shieldPolicy } from './payments.js';
 
 function zec(amount: bigint): string { return formatZec(amount) + ' ZEC'; }
@@ -56,8 +56,7 @@ function paymentStatus(entry?: HistoryEntry, step?: Step): string {
 
 // A transaction can contain another recipient's outputs. Classify only the funds
 // received by this account, once their values account for the entire receipt.
-async function receivedFunds(wallet: Pick<WalletClient, 'getTransaction'>, entry: HistoryEntry): Promise<string> {
-  const tx = await wallet.getTransaction({txid: entry.txid});
+function receivedFunds(tx: WalletTransaction | null, entry: HistoryEntry): string {
   let shielded = 0n;
   let transparent = 0n;
   for (const output of tx?.outputs ?? []) {
@@ -76,11 +75,11 @@ async function receivedFunds(wallet: Pick<WalletClient, 'getTransaction'>, entry
   return shielded ? 'shielded' : 'transparent';
 }
 
-async function transfer(wallet: Pick<WalletClient, 'getTransaction'>, entry?: HistoryEntry): Promise<string> {
+function transfer(tx: WalletTransaction | null, entry?: HistoryEntry): string {
   if (!entry) return 'Outgoing · amount unavailable';
   const { balanceDelta: net, totalSpent, totalReceived, fee } = entry;
   if (entry.isShielding) return 'Shielding ' + zec(totalReceived);
-  if (!totalSpent) return 'Received ' + zec(totalReceived) + ' · ' + await receivedFunds(wallet, entry);
+  if (!totalSpent) return 'Received ' + zec(totalReceived) + ' · ' + receivedFunds(tx, entry);
   if (fee === null) return (net < 0n ? 'Outgoing' : 'Wallet transfer') + ' · net balance change ' + zec(net);
   const transferred = net + fee;
   if (transferred < 0n) return 'Sent ' + zec(-transferred);
@@ -88,8 +87,43 @@ async function transfer(wallet: Pick<WalletClient, 'getTransaction'>, entry?: Hi
   return 'Internal transfer · net transfer ' + zec(0n);
 }
 
+// A transaction may include other accounts, multiple shielded pools and transparent change.
+export function historyMemos(tx: WalletTransaction | null, accountId: HistoryEntry['accountId']) {
+  if (!tx) return null;
+  return tx.outputs.flatMap(output => {
+    if (output.pool === 'transparent') return [];
+    const received = output.receivingAccountIds.includes(accountId);
+    const sent = output.sendingAccountIds.includes(accountId);
+    if (!received && !sent) return [];
+    const direction = sent && received ? 'self' : sent ? 'sent' : 'received';
+    const memo = output.memo;
+    return [{pool: output.pool, outputIndex: output.outputIndex, direction,
+      kind: memo.kind, ...(memo.kind === 'text' ? {text: memo.text} : {})}];
+  });
+}
+
+function terminalText(text: string): string {
+  // JSON quoting escapes newlines and ESC. Also neutralize bidi, C1 and line separators.
+  return JSON.stringify(text).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
+    character => '\\u{' + character.codePointAt(0)!.toString(16) + '}');
+}
+
+function memoLines(memos: ReturnType<typeof historyMemos>, reveal: boolean): string[] {
+  if (memos === null) return reveal ? ['  Memo details unavailable'] : [];
+  if (!reveal) return memos.some(m => m.kind === 'text' || m.kind === 'binary') ? ['  Memo available'] : [];
+  return memos.map(m => {
+    const label = '  Memo (' + m.direction + ', ' + m.pool + ' output ' + m.outputIndex + '): ';
+    switch (m.kind) {
+      case 'text': return label + terminalText(m.text ?? '');
+      case 'binary': return label + '[binary memo]';
+      case 'empty': return label + '[no memo]';
+      case 'unknown': return label + '[unavailable]';
+    }
+  });
+}
+
 export async function historyReport(wallet: Pick<WalletClient, 'getTransaction'>, entries: readonly HistoryEntry[],
-                                    operations: readonly PaymentState[], scan: ScanState): Promise<string> {
+                                    operations: readonly PaymentState[], scan: ScanState, revealMemos = false): Promise<string> {
   const records = new Map<string, { entry?: HistoryEntry; step?: Step }>();
   for (const entry of entries) records.set(entry.txid, { entry });
   for (const operation of operations) {
@@ -100,8 +134,10 @@ export async function historyReport(wallet: Pick<WalletClient, 'getTransaction'>
   const lines = [];
   for (const [txid, { entry, step }] of records) {
     const fee = entry && entry.totalSpent > 0n && entry.fee !== null ? ' · Fee ' + zec(entry.fee) : '';
-    const summary = await transfer(wallet, entry);
+    const tx = entry ? await wallet.getTransaction({txid: entry.txid}) : null;
+    const summary = transfer(tx, entry);
     lines.push(summary + ' · ' + paymentStatus(entry, step) + fee, '  ' + txid);
+    lines.push(...memoLines(entry ? historyMemos(tx, entry.accountId) : null, revealMemos));
   }
   if (!lines.length) lines.push('No transactions recorded.');
   lines.push(scanSummary(scan));
