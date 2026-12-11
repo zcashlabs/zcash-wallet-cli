@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import sys
 
-from wallet_cli_linux import WalletCLI, confirm_disposable_backup
+from wallet_cli_linux import WalletCLI, backup_answers
 
 request = json.load(sys.stdin)
 case = WalletCLI()
@@ -18,7 +18,7 @@ args = request["args"]
 if args[0] in ("init", "restore", "watch"):
     answers.append(("Confirm wallet encryption passphrase: ", password))
     if args[0] == "init":
-        answers.append(("confirm your backup: ", confirm_disposable_backup))
+        answers.extend(backup_answers())
     elif args[0] == "watch":
         answers.append(("Unified full viewing key: ", request["viewingKey"]))
     elif "--backup" in args:

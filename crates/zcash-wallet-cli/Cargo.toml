@@ -19,6 +19,7 @@ clap.workspace = true
 zcash-wallet-core = { path = "../zcash-wallet-core" }
 tempfile = "3"
 rpassword = "7"
+rand = "0.8"
 rustix = { version = "1", features = ["termios"] }
 zeroize = "1"
 serde.workspace = true
