@@ -14,11 +14,25 @@ import time
 import unittest
 
 
-def confirm_disposable_backup(screen):
-    phrase = re.search(rb"in order:\r?\n([a-z]+(?: [a-z]+){23})\r?\n", screen)
-    if not phrase:
-        raise AssertionError("Missing 24-word backup prompt")
-    return phrase.group(1).decode()
+def backup_answers(saved=None):
+    words = []
+    positions = set()
+
+    def answer(screen):
+        if not words:
+            numbered = re.findall(rb"(\d+)\. ([a-z]+) ", screen)
+            if [int(position) for position, _ in numbered] != list(range(1, 25)):
+                raise AssertionError("Missing numbered 24-word backup")
+            words.extend(word.decode() for _, word in numbered)
+            if saved is not None:
+                saved.append(" ".join(words))
+        position = int(re.search(rb"Word #(\d+) from your backup:", screen).group(1))
+        if not 1 <= position <= 24 or position in positions:
+            raise AssertionError("Expected three distinct backup word positions")
+        positions.add(position)
+        return words[position - 1]
+
+    return [("from your backup: ", answer)] * 3
 
 
 class WalletCLI(unittest.TestCase):
@@ -139,6 +153,12 @@ class WalletCLI(unittest.TestCase):
         pwd = "Disposable guided test passphrase"
         unlock = [("Wallet encryption passphrase: ", pwd)]
         passwords = unlock + [("Confirm wallet encryption passphrase: ", pwd)]
+        # A failed word can be retried. An empty reply cancels before the wallet exists.
+        cancelled = self.run_wallet("cancelled", ["init", "--endpoint", endpoint], passwords + [
+            ("from your backup: ", "incorrect"), ("from your backup: ", "")], success=False)
+        self.assertIn("Backup check cancelled", cancelled)
+        self.assertFalse((self.root / "cancelled/profile").exists())
+
         def node():
             login = os.environ.get("ZCASH_WALLET_GUIDED_SSH_LOGIN")
             if login:
@@ -147,15 +167,12 @@ class WalletCLI(unittest.TestCase):
                         ("on that server [9067]: ", str(urlsplit(endpoint).port))]
             return [("Choose a number: ", "1"), ("[http://127.0.0.1:9067]: ", endpoint)]
         words = []
-        def record_disposable_phrase(screen):
-            words.append(confirm_disposable_backup(screen))
-            return words[0]
 
         # Fail a real probe, then choose the working node before revealing a backup.
         created = self.run_wallet("guided", [],
             [("Choose a number: ", "1"), ("Choose a number: ", "1"),
              ("[http://127.0.0.1:9067]: ", "http://127.0.0.1:1"), ("Choose a number: ", "2"),
-             *node(), *passwords, ("confirm your backup: ", record_disposable_phrase)])
+             *node(), *passwords, *backup_answers(words)])
         self.assertRegex(created, "Sync complete at block|Reached the current sync target")
         address = created.split("Your shielded receiving address\n")[1].splitlines()[0]
         self.assertTrue(address.startswith("u"))
@@ -241,7 +258,7 @@ class WalletCLI(unittest.TestCase):
             return [("Wallet encryption passphrase: ", pwd), ("Confirm wallet encryption passphrase: ", pwd)]
 
         endpoint = ["--endpoint", os.environ["ZCASH_WALLET_TEST_ENDPOINT"]]
-        original = self.run_wallet("new", ["init", *endpoint], create() + [("confirm your backup: ", confirm_disposable_backup)])
+        original = self.run_wallet("new", ["init", *endpoint], create() + backup_answers())
         def read(name, *args):
             return self.run_wallet(name, args, [("Wallet encryption passphrase: ", pwd)])
         read("new", "sync")

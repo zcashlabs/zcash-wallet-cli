@@ -77,7 +77,7 @@ wallet() { "$ZCASH_WALLET_TEST_BINARY" --wallet-dir "$WALLET_QA/manual-wallet" "
 wallet
 ```
 
-Choose **Create a wallet**, confirm your backup, and check that the shielded address appears before the scan finishes. Close the terminal or exit the command, then use the same binary and wallet directory again:
+Choose **Create a wallet**, answer the three numbered backup prompts from your written phrase, and check that the shielded address appears before the scan finishes. Close the terminal or exit the command, then use the same binary and wallet directory again:
 
 ```sh
 wallet
@@ -153,7 +153,7 @@ B=$(address_of bob address)
 test "$A" != "$B" && echo "Two distinct receiving addresses"
 ```
 
-`chain status` must show `network=regtest`. The current CLI has a hardcoded “Connected to mainnet” message during initialization, including when driven by this Regtest-only helper. Check that Bob’s birthday height printed as a number. The shell keeps it for the restore test. Re-enter each disposable recovery phrase at the private prompt.
+`chain status` must show `network=regtest`. The current CLI has a hardcoded “Connected to mainnet” message during initialization, including when driven by this Regtest-only helper. Check that Bob’s birthday height printed as a number. The shell keeps it for the restore test. During each wallet’s setup, write down its 24 words in order and enter the three requested words from that backup.
 
 **2. Fund Alice, then check both balances.**
 

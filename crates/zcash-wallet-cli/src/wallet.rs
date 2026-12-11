@@ -484,16 +484,35 @@ fn new_password() -> Result<Zeroizing<String>> {
 fn create_new(wallet: &zcash_wallet_core::Wallet, endpoint: &str, password: &str) -> Result<Value> {
     let phrase = new_phrase()?;
     let mut tty = OpenOptions::new().write(true).open("/dev/tty")?;
+    let words: Vec<_> = phrase.split_whitespace().collect();
     writeln!(
         tty,
-        "Write down these 24 recovery words privately and in order:\n{}",
-        phrase.as_str()
+        "Write down these 24 recovery words privately and in order:"
     )?;
-    let confirmation = hidden("Re-enter all 24 words to confirm your backup: ")?;
-    ensure!(
-        recovery_phrase(&confirmation)?.as_str() == phrase.as_str(),
-        "Backup confirmation differs"
-    );
+    for (row, group) in words.chunks(4).enumerate() {
+        for (column, word) in group.iter().enumerate() {
+            write!(tty, "{:>2}. {word:<8}  ", row * 4 + column + 1)?;
+        }
+        writeln!(tty)?;
+    }
+    writeln!(tty, "You need all 24 words to restore this wallet. Check three words from your written backup. Press Enter to cancel.")?;
+    for index in rand::seq::index::sample(&mut rand::rngs::OsRng, words.len(), 3) {
+        loop {
+            let answer = hidden(&format!("Word #{} from your backup: ", index + 1))?;
+            let answer = answer.trim();
+            ensure!(
+                !answer.is_empty(),
+                "Backup check cancelled. Wallet was not created."
+            );
+            if words[index].eq_ignore_ascii_case(answer) {
+                break;
+            }
+            writeln!(
+                tty,
+                "That word did not match. Check its position on your written backup and try again."
+            )?;
+        }
+    }
     wallet.create(
         Source::New(&phrase),
         endpoint,

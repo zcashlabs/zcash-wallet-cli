@@ -72,7 +72,7 @@ zcash-wallet-cli
 
 1. Choose **Create a wallet** or **Restore a wallet**. If you have already saved a working connection, the wallet uses it.
 2. Choose **This computer** to use a local Zovereign node. Press Enter for the default wallet server at `http://127.0.0.1:9067`, or enter your wallet server URL. For SSH, choose **A server over SSH** as described below. The wallet checks the connection before requesting recovery words.
-3. Choose your wallet encryption passphrase. For a new wallet, write down the 24 recovery words privately and confirm them. To restore, enter the approximate creation date or press Enter for a full scan, then enter your original recovery words at the hidden prompt. Keep the printed birthday height with your backup.
+3. Choose your wallet encryption passphrase. For a new wallet, write down all 24 recovery words privately and in order. The CLI asks for three randomly chosen words from your backup before creating the wallet. You need all 24 to restore it. To restore, enter the approximate creation date or press Enter for a full scan, then enter your original recovery words at the hidden prompt. Keep the printed birthday height with your backup.
 4. Your shielded address appears before the wallet scans for payments. You can receive at that address while syncing. Wait for sync to finish before checking the balance. If you exit after the wallet was saved, reopen it with the same command and run `zcash-wallet-cli sync` to continue.
 
 <a id="use-a-mac-wallet-with-a-node-on-your-linux-server"></a>
