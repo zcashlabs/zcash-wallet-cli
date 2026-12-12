@@ -13,6 +13,31 @@ const {pendingDetails} = await import(pathToFileURL(join(bundle, 'dist/spendabil
 const {mkdtemp, writeFile, rm} = await import('node:fs/promises');
 const {tmpdir} = await import('node:os');
 
+test('blocked payments expose only their journal ID and last recorded state', async () => {
+  const {payment} = await import(pathToFileURL(join(bundle, 'dist/payments.js')));
+  const id = 'b'.repeat(64);
+  for (const [phase, outcome, observation, expected] of [
+    ['proposed', null, null, 'awaitingApproval'],
+    ['building', null, null, 'building'],
+    ['ready', null, null, 'prepared'],
+    ['observing', 'started', null, 'submissionUncertain'],
+    ['observing', 'unknown', 'notSeen', 'submissionUncertain'],
+    ['observing', 'acknowledged', null, 'submitted'],
+    ['observing', 'unknown', 'mempool', 'inMempool'],
+    ['needsAttention', 'rejected', 'notSeen', 'rejected'],
+    ['observing', 'acknowledged', 'offMainChain', 'offMainChain'],
+  ]) {
+    const state = {phase, operationId:id, steps:[{txid: outcome ? 'a'.repeat(64) : null,
+      attempts:outcome ? [{outcome}] : [], observation:observation ? {state:observation} : null, expiry:{}}]};
+    const wallet = {operations:{list:async () => ({items:[state]})}};
+    await assert.rejects(payment(wallet,{accountIndex:0},{kind:'send'},assert.fail), err => {
+      assert.equal(err.code, 'UNRESOLVED_OPERATION_USE_RESUME');
+      assert.deepEqual(err.blockedPayment, {operationId:id, status:expected});
+      return true;
+    });
+  }
+});
+
 test('confirmation countdown follows current depth, excludes partial scans and uses recent timing only', async () => {
   const db = await mkdtemp(join(tmpdir(), 'wallet-confirmation-'));
   try {

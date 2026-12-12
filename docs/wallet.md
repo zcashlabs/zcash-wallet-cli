@@ -167,7 +167,7 @@ zcash-wallet-cli resume "$OPERATION_ID" --abandon
 
 `--retry` requires a fresh observation, a retryable finalized transaction, and explicit approval. It can submit only the bytes retained under that operation. Transactions already observed in the mempool or chain require no resubmission. `--abandon` releases an unbuilt proposal after confirmation. A partially built operation without retryable bytes needs diagnosis. Keep the wallet database and its journal; a phrase restores account authority but does not recover submission attempts.
 
-The CLI handles one unresolved payment at a time. Use `--request-id` with `send` or `shield` to give a single intent a stable identifier. After an interruption, use `resume` before creating another payment.
+The CLI handles one unresolved payment at a time. If a new send or shielding request is blocked, the CLI shows the earlier payment’s last recorded state and prints its exact inspection command. Run that command to check the earlier payment. The blocked request sent no funds, and inspection does not broadcast. With `--json`, the error also includes `operation_id`, `last_known_state`, and `resume_command`. Use `--request-id` with `send` or `shield` to give a single intent a stable identifier. After an interruption, use `resume` before creating another payment.
 
 ## Recovery and watch-only access
 

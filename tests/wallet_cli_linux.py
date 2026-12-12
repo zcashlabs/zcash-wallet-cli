@@ -51,8 +51,9 @@ class WalletCLI(unittest.TestCase):
         if not pid:
             if self.presentation != "terminal":
                 os.dup2(output.fileno(), 1)
-            os.execv(self.binary, [str(self.binary), *(["--json"] if self.presentation == "json" else []), "--wallet-dir",
-                                   str(self.root / name), *args])
+            profile_args = ["--wallet-dir", str(self.root / name)] if name is not None else []
+            os.execv(self.binary, [str(self.binary), *(["--json"] if self.presentation == "json" else []),
+                                   *profile_args, *args])
         buffer = b""
         sent_interrupt = False
         deadline = time.monotonic() + 100
